@@ -8,7 +8,9 @@ import {
   normalizedTestId,
   parseRepoSlug,
 } from './test-item.util.js';
-import { myTestController } from './test-controller.js';
+import { getTestController } from './test-controller.js';
+
+const myTestController = () => getTestController();
 
 jest.mock('child_process', () => ({
   execFile: jest.fn(),
@@ -17,27 +19,26 @@ jest.mock('child_process', () => ({
 // We need to mock the test-controller module before importing test-item.util
 jest.mock('./test-controller', () => {
   const items = new Map();
-  return {
-    myTestController: {
-      items: {
-        _items: items,
-        forEach: jest.fn().mockImplementation((cb: any) => {
-          items.forEach((value: any, key: any) => cb(value, key));
-        }),
-        add: jest.fn().mockImplementation((item: any) => {
-          items.set(item.id, item);
-        }),
-        replace: jest.fn().mockImplementation((newItems: any[]) => {
-          items.clear();
-          newItems.forEach((item: any) => items.set(item.id, item));
-        }),
-        get size() {
-          return items.size;
-        },
+  const controller = {
+    items: {
+      _items: items,
+      forEach: jest.fn().mockImplementation((cb: any) => {
+        items.forEach((value: any, key: any) => cb(value, key));
+      }),
+      add: jest.fn().mockImplementation((item: any) => {
+        items.set(item.id, item);
+      }),
+      replace: jest.fn().mockImplementation((newItems: any[]) => {
+        items.clear();
+        newItems.forEach((item: any) => items.set(item.id, item));
+      }),
+      get size() {
+        return items.size;
       },
-      createTestItem: jest.fn(),
     },
+    createTestItem: jest.fn(),
   };
+  return { getTestController: () => controller };
 });
 
 describe('workspaceRoot', () => {
@@ -157,7 +158,7 @@ describe('normalizedTestId', () => {
 describe('findTestItemById', () => {
   beforeEach(() => {
     // Clear the controller items
-    (myTestController.items as any)._items.clear();
+    (myTestController().items as any)._items.clear();
   });
 
   it('returns a wrapper for a matching test item', () => {
@@ -181,7 +182,7 @@ describe('findTestItemById', () => {
     };
 
     // Override forEach for controller items to return our mock
-    (myTestController.items.forEach as jest.Mock).mockImplementation((cb: any) => {
+    (myTestController().items.forEach as jest.Mock).mockImplementation((cb: any) => {
       cb(mockFileItem, mockFileItem.id);
     });
 
@@ -192,7 +193,7 @@ describe('findTestItemById', () => {
   });
 
   it('returns dummy wrapper when no item found', () => {
-    (myTestController.items.forEach as jest.Mock).mockImplementation(() => {});
+    (myTestController().items.forEach as jest.Mock).mockImplementation(() => {});
 
     const result = findTestItemById('nonexistent-test');
     expect(result).toBeDefined();
@@ -259,14 +260,14 @@ describe('getRepoSlug', () => {
     jest.resetModules();
     jest.doMock('child_process', () => ({ execFile: jest.fn() }));
     jest.doMock('./test-controller', () => ({
-      myTestController: {
+      getTestController: () => ({
         items: {
           forEach: jest.fn(),
           get size() {
             return 0;
           },
         },
-      },
+      }),
     }));
     getRepoSlug = require('./test-item.util.js').getRepoSlug;
     execFile = require('child_process').execFile;

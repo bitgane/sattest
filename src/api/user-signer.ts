@@ -1,5 +1,6 @@
 import type { EventTemplate, VerifiedEvent } from 'nostr-tools';
 import { nip44DecryptWithStoredSigner, signWithStoredSigner } from './nostr.api.js';
+import { currentSession, onSessionEnd, requireSession } from '../session.js';
 import {
   NostrIdentityMissingError,
   SignerCancelledError,
@@ -25,16 +26,19 @@ import {
 
 type AuthRefresher = () => Promise<boolean>;
 
-let refresher: AuthRefresher | undefined;
 // N concurrent failures share one reconnect instead of stacking N QR panels.
 let inFlightReauth: Promise<boolean> | undefined;
+onSessionEnd(() => {
+  inFlightReauth = undefined;
+});
 
-/** Register the interactive re-pair routine (called once from activate). */
+/** Register the session's interactive re-pair routine (called once from activate). */
 export function setAuthRefresher(fn: AuthRefresher | undefined): void {
-  refresher = fn;
+  requireSession().reauth = fn;
 }
 
 async function reauth(): Promise<boolean> {
+  const refresher = currentSession()?.reauth;
   if (!refresher) {
     return false;
   }

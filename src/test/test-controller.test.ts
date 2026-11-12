@@ -1,13 +1,21 @@
 import * as vscode from 'vscode';
 import {
   DISCOVERY_EXCLUDE,
+  getTestController,
   isExcludedPath,
-  myTestController,
   registerTests,
   activateTestController,
   updateTestsInFile,
 } from './test-controller.js';
 import { ALL_FILE_GLOBS } from './language-configs.js';
+import { beginSession, currentSession, endSession } from '../session.js';
+
+const mockContext = () => ({ subscriptions: [] as any[] }) as unknown as vscode.ExtensionContext;
+
+// The tests below drive the tree directly; give them a session with a
+// controller, as activation would (the vscode mock hands out one shared
+// controller).
+let myTestController: vscode.TestController;
 
 /** Let pending promise chains (a scan, a file read) run to completion. */
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -21,15 +29,26 @@ function addFileItem(uri: vscode.Uri) {
 
 describe('test-controller', () => {
   beforeEach(() => {
+    const session = beginSession(mockContext());
+    session.testController = vscode.tests.createTestController(
+      'bountyTestController',
+      'Bounty Tests'
+    );
+    myTestController = session.testController;
     // Empty the tree without going through `replace`, which the tests below
     // assert is never called.
     (myTestController.items as any)._items.clear();
   });
 
-  it('creates the test controller', () => {
-    expect(myTestController).toBeDefined();
+  it("serves the session's test controller", () => {
+    expect(getTestController()).toBe(myTestController);
     expect(myTestController.items).toBeDefined();
     expect(myTestController.createTestItem).toBeDefined();
+  });
+
+  it('has no controller outside an activation', () => {
+    endSession();
+    expect(() => getTestController()).toThrow('not activated');
   });
 
   describe('registerTests', () => {
@@ -54,6 +73,25 @@ describe('test-controller', () => {
       finishRead();
       await scan;
       expect(myTestController.items.get(fooUri.fsPath)?.children.size).toBe(1);
+    });
+
+    it('stops quietly when its session ends mid-scan', async () => {
+      const fooUri = vscode.Uri.file('/mock/workspace/src/foo.test.ts');
+      (vscode.workspace.findFiles as jest.Mock).mockResolvedValue([fooUri]);
+      let finishRead!: () => void;
+      (vscode.workspace.fs.readFile as jest.Mock).mockReturnValue(
+        new Promise((resolve) => {
+          finishRead = () => resolve(Buffer.from(`test('a test', () => {});`));
+        })
+      );
+
+      const scan = registerTests();
+      await settle();
+      endSession(); // a window reload while the file is still being read
+      finishRead();
+
+      await expect(scan).resolves.toBeUndefined();
+      expect(myTestController.items.get(fooUri.fsPath)).toBeUndefined();
     });
 
     it('drops files the scan no longer finds, once it has finished', async () => {
@@ -234,9 +272,10 @@ func TestAdd(t *testing.T) {
   });
 
   describe('activateTestController', () => {
-    function activateWith(mockContext = { subscriptions: [] as any[] }) {
-      activateTestController(mockContext as unknown as vscode.ExtensionContext);
-      return mockContext;
+    function activateWith() {
+      const session = beginSession(mockContext());
+      activateTestController(session);
+      return session;
     }
 
     beforeEach(() => {
@@ -249,10 +288,16 @@ func TestAdd(t *testing.T) {
     });
 
     it('registers onDidOpenTextDocument listener', () => {
-      const mockContext = activateWith();
+      const listener = { dispose: jest.fn() };
+      (vscode.workspace.onDidOpenTextDocument as jest.Mock).mockReturnValueOnce(listener);
+      const session = activateWith();
 
       expect(vscode.workspace.onDidOpenTextDocument).toHaveBeenCalled();
-      expect(mockContext.subscriptions.length).toBeGreaterThan(0);
+      expect(session.testController).toBeDefined();
+      // The session owns the listener and the controller: ending it disposes both.
+      endSession();
+      expect(listener.dispose).toHaveBeenCalled();
+      expect(currentSession()).toBeUndefined();
     });
 
     it('opening a test file updates just that file, from its open text', async () => {

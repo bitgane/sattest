@@ -1,11 +1,11 @@
 import { execFile } from 'child_process';
 import {
-  _resetRepoIdentityForTests,
   deriveRepoIdentity,
   describeRepoIdentityFailure,
   getRepoIdentity,
   pickRootCommit,
 } from './repo-identity.js';
+import { endSession } from '../session.js';
 
 jest.mock('child_process', () => ({ execFile: jest.fn() }));
 
@@ -61,7 +61,7 @@ const callsFor = (key: string) =>
   (execFile as unknown as jest.Mock).mock.calls.filter((c) => (c[1] as string[]).join(' ') === key);
 
 beforeEach(() => {
-  _resetRepoIdentityForTests();
+  endSession(); // clears the cached identity
   (execFile as unknown as jest.Mock).mockReset();
 });
 

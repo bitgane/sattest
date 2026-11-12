@@ -1,8 +1,8 @@
 import * as vscode from 'vscode';
 import { activate, deactivate } from './extension.js';
-import { initializeSecrets } from './state.js';
+import { currentSession } from './session.js';
 import { connectNostr } from './api/nostr.api.js';
-import { activateTestController, myTestController } from './test/test-controller.js';
+import { activateTestController } from './test/test-controller.js';
 import { findTestItemById } from './test/test-item.util.js';
 
 // The relay-backed store activate() builds. Created inside the mock factory
@@ -18,7 +18,6 @@ jest.mock('./bounty/bounty-store', () => {
   return {
     __mockStore,
     initBountyStore: jest.fn(() => __mockStore),
-    disposeBountyStore: jest.fn(),
     // Identity: these tests feed bounties already in the order they expect.
     rankBounties: jest.fn((list: unknown[]) => list),
   };
@@ -45,28 +44,31 @@ jest.mock('./api/user-signer', () => ({
 }));
 
 jest.mock('./state', () => ({
-  initializeSecrets: jest.fn(),
   getNostrUserPubkey: jest.fn().mockResolvedValue(undefined),
   getBountyRelays: jest.fn().mockReturnValue(['wss://relay.test']),
   getNwcUri: jest.fn().mockResolvedValue(undefined),
   getTrustedCreators: jest.fn().mockReturnValue([]),
 }));
 
+// The controller activateTestController() hands back, read the same way.
+const mockController = () => require('./test/test-controller').__mockController;
+
 jest.mock('./test/test-controller', () => {
   const items = new Map();
-  return {
-    activateTestController: jest.fn(),
-    myTestController: {
-      items: {
-        _items: items,
-        get size() {
-          return items.size;
-        },
-        forEach: jest.fn(),
-        replace: jest.fn(),
-        add: jest.fn(),
+  const __mockController = {
+    items: {
+      _items: items,
+      get size() {
+        return items.size;
       },
+      forEach: jest.fn(),
+      replace: jest.fn(),
+      add: jest.fn(),
     },
+  };
+  return {
+    __mockController,
+    activateTestController: jest.fn(() => __mockController),
   };
 });
 
@@ -197,16 +199,16 @@ describe('relay lookup consent', () => {
 
 describe('extension', () => {
   describe('activate', () => {
-    it('initializes secrets with context', async () => {
+    it('begins a session for the context', async () => {
       const context = createMockContext();
       await activate(context);
-      expect(initializeSecrets).toHaveBeenCalledWith(context);
+      expect(currentSession()?.context).toBe(context);
     });
 
-    it('activates test controller', async () => {
+    it('activates the test controller in that session', async () => {
       const context = createMockContext();
       await activate(context);
-      expect(activateTestController).toHaveBeenCalledWith(context);
+      expect(activateTestController).toHaveBeenCalledWith(currentSession());
     });
 
     it('fetches bounties on startup, as background work', async () => {
@@ -428,7 +430,7 @@ describe('extension', () => {
         const context = createMockContext();
         await activate(context);
 
-        (myTestController.items as any)._items.set('test-1', { id: 'test-1' });
+        (mockController().items as any)._items.set('test-1', { id: 'test-1' });
         jest.advanceTimersByTime(2000);
       } finally {
         jest.useRealTimers();
@@ -762,6 +764,13 @@ describe('extension', () => {
   describe('deactivate', () => {
     it('returns without error', () => {
       expect(() => deactivate()).not.toThrow();
+    });
+
+    it('ends the session', async () => {
+      await activate(createMockContext());
+      expect(currentSession()).toBeDefined();
+      deactivate();
+      expect(currentSession()).toBeUndefined();
     });
   });
 });

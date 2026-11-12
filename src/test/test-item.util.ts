@@ -1,13 +1,17 @@
 import * as vscode from 'vscode';
 import { execFile } from 'child_process';
-import { myTestController } from './test-controller.js'; // adjust path to your controller import
+import { getTestController } from './test-controller.js';
+import { onSessionEnd } from '../session.js';
 import { CustomTestItem, TestItemWrapper } from './test-item-wrapper.js';
 
 let repoSlugLookup: Promise<string | undefined> | undefined;
+onSessionEnd(() => {
+  repoSlugLookup = undefined;
+});
 
 /**
  * The workspace's "owner/repo" slug, from its `origin` remote. Looked up once
- * and cached — a failed lookup included — so concurrent callers share one git
+ * per session and cached — a failed lookup included — so concurrent callers share one git
  * call.
  *
  * Asynchronous so the git call never blocks the extension host; it used to
@@ -92,7 +96,7 @@ export function buildTestItemIndex(): Map<string, vscode.TestItem> {
     });
   };
 
-  visit(myTestController.items);
+  visit(getTestController().items);
   return index;
 }
 

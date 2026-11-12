@@ -45,6 +45,7 @@ import { fetchInvoiceForAmount, fetchLnurlLimits } from '../lightning/lnurl-pay.
 import { workspaceRoot } from '../test/test-item.util.js';
 import { decryptForUser, signUserEvent } from '../api/user-signer.js';
 import { SignerCancelledError } from '../api/signer-errors.js';
+import { currentSession, type Session } from '../session.js';
 
 /**
  * Bounty storage on Nostr.
@@ -105,12 +106,7 @@ interface CachedBounty {
 }
 
 // Background loads fire in bursts; toast at most once per window.
-let lastFetchErrorToastAt = 0;
 const FETCH_ERROR_TOAST_COOLDOWN_MS = 10_000;
-// The identity problem last surfaced by a background load. Shown once per
-// distinct problem (not once per session), and cleared on success, so a fixed
-// repository stops warning and a new problem is still reported.
-let lastIdentityWarning: string | undefined;
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -147,6 +143,7 @@ export function assertSignedAsRequested(
 export class BountyStore {
   /** Decrypted content + newest event per bounty coordinate. */
   private readonly cache = new Map<string, CachedBounty>();
+  private lastFetchErrorToastAt = 0;
   /** Payout operations running in this extension host, by bounty coordinate. */
   private readonly payoutsInFlight = new Set<string>();
   private readonly journal: PayoutJournal;
@@ -263,8 +260,8 @@ export class BountyStore {
       }
       console.error('[fetchBounties] Error loading bounties from relays:', error);
       const now = Date.now();
-      if (notifyOnError && now - lastFetchErrorToastAt > FETCH_ERROR_TOAST_COOLDOWN_MS) {
-        lastFetchErrorToastAt = now;
+      if (notifyOnError && now - this.lastFetchErrorToastAt > FETCH_ERROR_TOAST_COOLDOWN_MS) {
+        this.lastFetchErrorToastAt = now;
         showError('Failed to load bounties from Nostr relays');
       }
       return [];
@@ -679,20 +676,27 @@ export function rankBounties(
   return [...bounties].sort((a, b) => rank(a) - rank(b) || b.eventCreatedAt - a.eventCreatedAt);
 }
 
-// --- Module-level instance used by the commands ---------------------------------
+// --- The session's store, used by the commands ---------------------------------
 
-let store: BountyStore | undefined;
-let relayClient: RelayClient | undefined;
-
-/** Build the default store (called once from activate). */
-export function initBountyStore(opts: {
-  relays: () => string[];
-  globalState: KeyValueStore;
-  getNwcUri: () => Promise<string | undefined>;
-}): BountyStore {
-  relayClient?.close();
-  relayClient = new RelayClient(opts.relays, { store: opts.globalState });
-  store = new BountyStore({
+/**
+ * Build the session's store (called once from activate). The relay pool it
+ * opens is closed when the session ends.
+ */
+export function initBountyStore(
+  session: Session,
+  opts: {
+    relays: () => string[];
+    globalState: KeyValueStore;
+    getNwcUri: () => Promise<string | undefined>;
+  }
+): BountyStore {
+  const relayClient = new RelayClient(opts.relays, { store: opts.globalState });
+  session.own({ dispose: () => relayClient.close() });
+  // The identity problem last surfaced by a background load. Shown once per
+  // distinct problem, and cleared on success, so a fixed repository stops
+  // warning and a new problem is still reported.
+  let lastIdentityWarning: string | undefined;
+  const store = new BountyStore({
     relays: relayClient,
     identity: async () => {
       const r = await getRepoIdentity();
@@ -716,16 +720,15 @@ export function initBountyStore(opts: {
     journalStore: opts.globalState,
     workspaceRoot,
   });
+  session.bounties = store;
   return store;
 }
 
-export function disposeBountyStore(): void {
-  relayClient?.close();
-  relayClient = undefined;
-  store = undefined;
-}
+/** The session's store, if Sattest is activated. */
+const activeStore = (): BountyStore | undefined => currentSession()?.bounties;
 
 function requireStore(): BountyStore {
+  const store = activeStore();
   if (!store) {
     throw new Error('Bounty store not initialised');
   }
@@ -733,7 +736,7 @@ function requireStore(): BountyStore {
 }
 
 export const fetchBounties = (o?: FetchBountiesOptions) =>
-  store ? store.fetchBounties(o) : Promise.resolve([] as BountyInfo[]);
+  activeStore()?.fetchBounties(o) ?? Promise.resolve([] as BountyInfo[]);
 export const createBounty = (i: Parameters<BountyStore['createBounty']>[0]) =>
   requireStore().createBounty(i);
 export const claimBounty = (...a: Parameters<BountyStore['claimBounty']>) =>
@@ -742,13 +745,13 @@ export const getPendingClaims = (b: BountyInfo) => requireStore().getPendingClai
 export const approveClaim = (b: BountyInfo, c: ClaimInfo, expectedAmountSats?: number) =>
   requireStore().approveClaim(b, c, expectedAmountSats);
 export const readClaimPayoutAddress = (c: ClaimInfo) =>
-  store ? store.readClaimPayoutAddress(c) : Promise.resolve(undefined);
+  activeStore()?.readClaimPayoutAddress(c) ?? Promise.resolve(undefined);
 export const resolveHeldClaim = (b: BountyInfo, o: 'paid' | 'not-paid') =>
   requireStore().resolveHeldClaim(b, o);
 export const deactivateBounty = (b: BountyInfo) => requireStore().deactivateBounty(b);
 export const announceBounty = (...a: Parameters<BountyStore['announce']>) =>
-  store ? store.announce(...a) : Promise.resolve(false);
+  activeStore()?.announce(...a) ?? Promise.resolve(false);
 export const getLnurlLimits = (lnurl: string) =>
-  store ? store.getLnurlLimits(lnurl) : Promise.resolve(null);
+  activeStore()?.getLnurlLimits(lnurl) ?? Promise.resolve(null);
 
 export { PublishError };

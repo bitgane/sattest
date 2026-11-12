@@ -1,20 +1,11 @@
 import * as vscode from 'vscode';
 import { isSafeRelayUrl } from './nostr/relay-url.js';
+import { requireSession } from './session.js';
 
-// Internal reference – will be set in activate()
-let extensionContextRef: vscode.ExtensionContext | undefined;
-
-// Called once in activate()
-export function initializeSecrets(context: vscode.ExtensionContext) {
-  extensionContextRef = context;
-}
-
-// Helper to get context safely
+// Secrets and global state belong to the extension context of the current
+// session (see session.ts), begun in activate().
 function getContext(): vscode.ExtensionContext {
-  if (!extensionContextRef) {
-    throw new Error('Extension context not initialized – call initializeSecrets first');
-  }
-  return extensionContextRef;
+  return requireSession().context;
 }
 const NOSTR_CLIENT_SECRET_KEY = 'nostr_client_secret_hex';
 const NOSTR_USER_PUBKEY = 'nostr_user_pubkey';

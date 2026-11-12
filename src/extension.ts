@@ -8,22 +8,17 @@ import {
 } from './bounty/bounty.util.js';
 import { BountyInfo } from './bounty/bounty.types.js';
 import { BountyCodeLensProvider } from './bounty/bounty-code-lens.js';
-import { disposeBountyStore, initBountyStore, rankBounties } from './bounty/bounty-store.js';
+import { initBountyStore, rankBounties } from './bounty/bounty-store.js';
 import { buildTestItemIndex, findTestItemById } from './test/test-item.util.js';
-import { activateTestController, myTestController } from './test/test-controller.js';
+import { activateTestController } from './test/test-controller.js';
 import { CustomTestItem } from './test/test-item-wrapper.js';
 import { connectNostr, refreshNostrHandleIfStale } from './api/nostr.api.js';
 import { connectNostrCommand } from './bounty/commands/connect-nostr.js';
 import { connectWalletCommand } from './bounty/commands/connect-wallet.js';
 import { disconnectWalletCommand } from './bounty/commands/disconnect-wallet.js';
 import { setAuthRefresher } from './api/user-signer.js';
-import {
-  getBountyRelays,
-  getNostrUserPubkey,
-  getNwcUri,
-  getTrustedCreators,
-  initializeSecrets,
-} from './state.js';
+import { getBountyRelays, getNostrUserPubkey, getNwcUri, getTrustedCreators } from './state.js';
+import { beginSession, endSession } from './session.js';
 import { SUPPORTED_LANGUAGE_IDS } from './test/language-configs.js';
 import { getRepoIdentity } from './git/repo-identity.js';
 import { toPubkeySet } from './api/nostr-protocol.js';
@@ -69,7 +64,11 @@ async function relayLookupAllowed(context: vscode.ExtensionContext): Promise<boo
 }
 
 export async function activate(context: vscode.ExtensionContext) {
-  initializeSecrets(context);
+  // One session per activation: it owns the extension context, the test
+  // controller, the bounty store and its relay pool, and every per-session
+  // cache. Ending it (on deactivate or unload) disposes all of them.
+  const session = beginSession(context);
+  context.subscriptions.push({ dispose: endSession });
 
   const bounties = new Map<string, BountyInfo>();
   const onBountiesChangedEmitter = new vscode.EventEmitter<void>();
@@ -79,12 +78,11 @@ export async function activate(context: vscode.ExtensionContext) {
 
   // Bounties live on Nostr relays; there is no server. The store reads and
   // writes signed events and pays approved claims from the user's own wallet.
-  const store = initBountyStore({
+  const store = initBountyStore(session, {
     relays: getBountyRelays,
     globalState: context.globalState,
     getNwcUri,
   });
-  context.subscriptions.push({ dispose: disposeBountyStore });
 
   // Teach the signer layer how to recover a stale signer session: reopen
   // Connect-to-Nostr so the user re-pairs, then retry. Registered once here so
@@ -97,7 +95,7 @@ export async function activate(context: vscode.ExtensionContext) {
   );
 
   // Activate Test Controller & register tests
-  activateTestController(context);
+  const testController = activateTestController(session);
 
   // Self-heal a handle that an older build persisted as a hex pubkey fallback.
   // Fire-and-forget: a best-effort relay read that must never delay activation.
@@ -216,7 +214,7 @@ export async function activate(context: vscode.ExtensionContext) {
     // Test items arrive after activation; reload once they exist so the lenses
     // can attach to them.
     checkTestItemsInterval = setInterval(() => {
-      if (myTestController.items.size > 0) {
+      if (testController.items.size > 0) {
         clearInterval(checkTestItemsInterval);
         void loadBounties();
       }
@@ -286,4 +284,6 @@ function attachTestItems(ranked: BountyInfo[], bounties: Map<string, BountyInfo>
   });
 }
 
-export function deactivate() {}
+export function deactivate() {
+  endSession();
+}

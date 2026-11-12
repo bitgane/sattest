@@ -1,5 +1,6 @@
 import { workspaceRoot } from '../test/test-item.util.js';
 import { GitError, runGit } from './run-git.js';
+import { onSessionEnd } from '../session.js';
 import { deriveRepoIdentity, pickRootCommit, type RepoIdentity } from './repo-key.js';
 
 export { deriveRepoIdentity, pickRootCommit, type RepoIdentity };
@@ -92,10 +93,9 @@ export function getRepoIdentity(): Promise<RepoIdentityResult> {
   return lookup;
 }
 
-/** Forget the cached identity. Test-only. */
-export function _resetRepoIdentityForTests(): void {
+onSessionEnd(() => {
   lookup = undefined;
-}
+});
 
 async function readRepoIdentity(): Promise<RepoIdentityResult> {
   const root = workspaceRoot();
