@@ -98,7 +98,11 @@ describe('bounty events', () => {
       {
         kind: BOUNTY_KIND,
         created_at: 1,
-        tags: [['d', 'x'], ['r', repo.repoId], ['status', 'open']],
+        tags: [
+          ['d', 'x'],
+          ['r', repo.repoId],
+          ['status', 'open'],
+        ],
         content: nip44.encrypt(JSON.stringify({ v: 1, testId: 't', amountSats: 0 }), repo.repoKey),
       },
       creatorSk

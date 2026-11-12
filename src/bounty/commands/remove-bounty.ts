@@ -102,9 +102,7 @@ export const removeBountyCommand = (
       // Fire event to refresh UI (CodeLens, Test Explorer, etc.)
       onBountiesChangedEmitter.fire();
 
-      showInfo(
-        `Bounty removed from "${test.label}" (${bounty.amountSats} sats)`
-      );
+      showInfo(`Bounty removed from "${test.label}" (${bounty.amountSats} sats)`);
     } catch (error) {
       console.error('[removeBountyCommand] Error deactivating bounty:', error);
       showError(

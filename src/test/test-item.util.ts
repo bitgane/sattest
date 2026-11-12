@@ -57,7 +57,10 @@ export function parseRepoSlug(remoteUrl: string): string {
       return '';
     }
   }
-  const parts = path.replace(/\.git\/?$/, '').split('/').filter(Boolean);
+  const parts = path
+    .replace(/\.git\/?$/, '')
+    .split('/')
+    .filter(Boolean);
   if (parts.length < 2) {
     return '';
   }
@@ -107,10 +110,7 @@ export function buildTestItemIndex(): Map<string, vscode.TestItem> {
  * no early exit, so that walk always traversed every item in the tree even after
  * matching — the index replaces it outright.
  */
-export function findTestItemById(
-  id: string,
-  index?: Map<string, vscode.TestItem>
-): CustomTestItem {
+export function findTestItemById(id: string, index?: Map<string, vscode.TestItem>): CustomTestItem {
   const realItem = (index ?? buildTestItemIndex()).get(id.trim());
 
   if (realItem) {

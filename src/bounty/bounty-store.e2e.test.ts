@@ -133,7 +133,11 @@ describe('bounty lifecycle over relays (no server)', () => {
       testLabel: 'adds',
       repoSlug: 'acme/secret',
     });
-    expect(created).toMatchObject({ amountSats: 21, status: 'open', testId: '/ws/src/math.test.ts#adds' });
+    expect(created).toMatchObject({
+      amountSats: 21,
+      status: 'open',
+      testId: '/ws/src/math.test.ts#adds',
+    });
 
     const [seen] = await claimant.store.fetchBounties();
     expect(seen).toMatchObject({ id: created.id, creatorId: creator.pubkey, amountSats: 21 });
@@ -173,19 +177,23 @@ describe('bounty lifecycle over relays (no server)', () => {
     const intruder = generateSecretKey();
     // A signer that answers with someone else's key: the creator's bounty
     // must not be "updated" with an event every client would ignore.
-    (creator.store as unknown as { deps: { sign: unknown } }).deps.sign = async (t: EventTemplate) =>
-      finalizeEvent(t, intruder);
+    (creator.store as unknown as { deps: { sign: unknown } }).deps.sign = async (
+      t: EventTemplate
+    ) => finalizeEvent(t, intruder);
     const [bounty] = await participant(pool).store.fetchBounties();
     expect(bounty.id).toBe(created.id);
     await expect(
-      (creator.store as unknown as {
-        publishVersion: (b: unknown, s: string, p: unknown, e: boolean) => Promise<unknown>;
-      }).publishVersion(bounty, 'cancelled', undefined, false)
+      (
+        creator.store as unknown as {
+          publishVersion: (b: unknown, s: string, p: unknown, e: boolean) => Promise<unknown>;
+        }
+      ).publishVersion(bounty, 'cancelled', undefined, false)
     ).rejects.toThrow(/different key/);
 
     const tampering = participant(pool);
-    (tampering.store as unknown as { deps: { sign: unknown } }).deps.sign = async (t: EventTemplate) =>
-      finalizeEvent({ ...t, content: 'something else' }, tampering.sk);
+    (tampering.store as unknown as { deps: { sign: unknown } }).deps.sign = async (
+      t: EventTemplate
+    ) => finalizeEvent({ ...t, content: 'something else' }, tampering.sk);
     await expect(
       tampering.store.createBounty({ amountSats: 5, testId: '/ws/a.test.ts#x', testLabel: 'x' })
     ).rejects.toThrow(/different event/);
@@ -194,7 +202,13 @@ describe('bounty lifecycle over relays (no server)', () => {
   it('never publishes bounty details or the payout address in the clear', async () => {
     await createAndClaim();
     const everything = JSON.stringify(pool.events);
-    for (const secret of ['adds', 'math.test.ts', 'acme/secret', 'alice@example.com', '"amountSats"']) {
+    for (const secret of [
+      'adds',
+      'math.test.ts',
+      'acme/secret',
+      'alice@example.com',
+      '"amountSats"',
+    ]) {
       expect(everything).not.toContain(secret);
     }
     // Only the public repository id is visible, not the root commit.
@@ -250,7 +264,9 @@ describe('bounty lifecycle over relays (no server)', () => {
 
     // Once the claimant's wallet can receive, the same claim pays normally.
     wallet.behavior = 'pay';
-    await expect(creator.store.approveClaim(after, pending)).resolves.toMatchObject({ status: 'paid' });
+    await expect(creator.store.approveClaim(after, pending)).resolves.toMatchObject({
+      status: 'paid',
+    });
   });
 
   it('cancels a bounty so it disappears for everyone', async () => {

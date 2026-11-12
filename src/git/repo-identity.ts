@@ -38,7 +38,6 @@ const GIT_TIMEOUT_MS = 10_000;
 const GIT_HISTORY_TIMEOUT_MS = 60_000;
 const DETAIL_MAX = 200;
 
-
 export type RepoIdentityFailure =
   | 'no-workspace'
   | 'not-git'
@@ -140,10 +139,7 @@ async function readRepoIdentity(): Promise<RepoIdentityResult> {
 }
 
 /** User-facing explanation for a failed identity lookup. */
-export function describeRepoIdentityFailure(
-  reason: RepoIdentityFailure,
-  detail?: string
-): string {
+export function describeRepoIdentityFailure(reason: RepoIdentityFailure, detail?: string): string {
   switch (reason) {
     case 'no-workspace':
       return 'Open a folder that is a git repository to see and create bounties.';

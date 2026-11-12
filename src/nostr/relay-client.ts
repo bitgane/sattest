@@ -50,7 +50,9 @@ export class PublishError extends Error {
     // Relay URLs are deliberately left out of the message: some come from
     // another user's relay list, and this message is shown in a notification.
     const tried = result.failed.length + result.unknown.length;
-    super(`No Nostr relay accepted the event (tried ${tried}). Check your connection and try again.`);
+    super(
+      `No Nostr relay accepted the event (tried ${tried}). Check your connection and try again.`
+    );
     this.name = 'PublishError';
   }
 }

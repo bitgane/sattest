@@ -85,10 +85,10 @@ const PATCH_MAX_BUFFER = 16 * 1024 * 1024;
  * one bounty.
  */
 export function claimTrailerToken(bountyId: string, pubkey: string): string {
-    return createHash('sha256')
-        .update(`${bountyId.trim().toLowerCase()}:${pubkey.trim().toLowerCase()}`)
-        .digest('hex')
-        .slice(0, 16);
+  return createHash('sha256')
+    .update(`${bountyId.trim().toLowerCase()}:${pubkey.trim().toLowerCase()}`)
+    .digest('hex')
+    .slice(0, 16);
 }
 
 /**
@@ -111,58 +111,63 @@ export function claimTrailerToken(bountyId: string, pubkey: string): string {
 export type ClaimEvidence = 'in-history' | 'elsewhere' | 'absent' | 'unknown';
 
 export interface ClaimCommit {
-    sha: string;
-    subject: string;
-    /** Branches containing this commit, e.g. ['main', 'origin/pr-99']. May be empty. */
-    refs: string[];
-    /** True when this commit is reachable from HEAD. */
-    inHistory: boolean;
+  sha: string;
+  subject: string;
+  /** Branches containing this commit, e.g. ['main', 'origin/pr-99']. May be empty. */
+  refs: string[];
+  /** True when this commit is reachable from HEAD. */
+  inHistory: boolean;
 }
 
 export interface ClaimEvidenceResult {
-    evidence: ClaimEvidence;
-    /** Trailer commits, newest first. Empty for 'absent' / 'unknown'. */
-    commits: ClaimCommit[];
-    /** Short name of the creator's current branch, for display. */
-    currentBranch?: string;
+  evidence: ClaimEvidence;
+  /** Trailer commits, newest first. Empty for 'absent' / 'unknown'. */
+  commits: ClaimCommit[];
+  /** Short name of the creator's current branch, for display. */
+  currentBranch?: string;
 }
 
 function git(args: string[], timeout = GIT_TIMEOUT_MS, maxBuffer?: number): Promise<string> {
-    const cwd = workspaceRoot();
-    if (!cwd) {
-        return Promise.reject(new Error('No workspace folder open'));
-    }
-    return runGit(cwd, args, { timeoutMs: timeout, maxBuffer });
+  const cwd = workspaceRoot();
+  if (!cwd) {
+    return Promise.reject(new Error('No workspace folder open'));
+  }
+  return runGit(cwd, args, { timeoutMs: timeout, maxBuffer });
 }
 
 /** True when `sha` is reachable from HEAD — merged, or simply on this branch. */
 async function isInHistory(sha: string): Promise<boolean> {
-    try {
-        // Exits 0 when reachable, 1 when not, so a rejection is a legitimate "no".
-        await git(['merge-base', '--is-ancestor', sha, 'HEAD']);
-        return true;
-    } catch {
-        return false;
-    }
+  try {
+    // Exits 0 when reachable, 1 when not, so a rejection is a legitimate "no".
+    await git(['merge-base', '--is-ancestor', sha, 'HEAD']);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Branches (local and remote-tracking) that contain `sha`. */
 async function refsContaining(sha: string): Promise<string[]> {
-    try {
-        const out = await git(['branch', '-a', '--contains', sha, '--format=%(refname:short)']);
-        return out ? out.split('\n').map((r) => r.trim()).filter(Boolean) : [];
-    } catch {
-        return [];
-    }
+  try {
+    const out = await git(['branch', '-a', '--contains', sha, '--format=%(refname:short)']);
+    return out
+      ? out
+          .split('\n')
+          .map((r) => r.trim())
+          .filter(Boolean)
+      : [];
+  } catch {
+    return [];
+  }
 }
 
 async function currentBranchName(): Promise<string | undefined> {
-    try {
-        const name = await git(['rev-parse', '--abbrev-ref', 'HEAD']);
-        return name && name !== 'HEAD' ? name : undefined;
-    } catch {
-        return undefined;
-    }
+  try {
+    const name = await git(['rev-parse', '--abbrev-ref', 'HEAD']);
+    return name && name !== 'HEAD' ? name : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -174,11 +179,11 @@ async function currentBranchName(): Promise<string | undefined> {
  * merge ever happening, as on a shared feature branch.
  */
 export async function verifyClaimTrailer(
-    bountyId: string,
-    pubkey: string
+  bountyId: string,
+  pubkey: string
 ): Promise<ClaimEvidenceResult> {
-    const results = await verifyClaimTrailers(bountyId, [pubkey]);
-    return results.get(pubkey) ?? { evidence: 'unknown', commits: [] };
+  const results = await verifyClaimTrailers(bountyId, [pubkey]);
+  return results.get(pubkey) ?? { evidence: 'unknown', commits: [] };
 }
 
 /**
@@ -186,69 +191,74 @@ export async function verifyClaimTrailer(
  * of a full history scan per claim. Keyed by the pubkeys as given.
  */
 export async function verifyClaimTrailers(
-    bountyId: string,
-    pubkeys: string[]
+  bountyId: string,
+  pubkeys: string[]
 ): Promise<Map<string, ClaimEvidenceResult>> {
-    const results = new Map<string, ClaimEvidenceResult>();
-    const valid = Array.from(new Set(pubkeys))
-        .filter((pk) => PUBKEY_RE.test(pk))
-        .slice(0, MAX_CLAIMANTS_CHECKED);
-    for (const pk of pubkeys) {
-        results.set(pk, { evidence: 'unknown', commits: [] });
-    }
-    if (!bountyId?.trim() || valid.length === 0) {
-        return results;
-    }
-    const tokenOf = new Map(valid.map((pk) => [pk, claimTrailerToken(bountyId, pk)]));
-
-    let records: string[];
-    try {
-        // One pass over every ref. `-F`: patterns match literally; several
-        // `--grep`s are OR-ed. Records are split on \x1e, fields on \x1f.
-        const out = await git([
-            'log',
-            '--all',
-            '--format=%H%x1f%s%x1f%B%x1e',
-            '-F',
-            ...[...tokenOf.values()].map((token) => `--grep=${CLAIM_TRAILER_KEY}: ${token}`),
-        ]);
-        records = out ? out.split('\x1e').map((r) => r.trim()).filter(Boolean) : [];
-    } catch {
-        // Not a git repo, git unavailable, or the command failed. "Couldn't
-        // check" is not "checked and found nothing".
-        return results;
-    }
-
-    const currentBranch = await currentBranchName();
-    const parsed = records.map((r) => {
-        const [sha, subject = '', body = ''] = r.split('\x1f');
-        return { sha, subject, body };
-    });
-
-    for (const [pk, token] of tokenOf) {
-        const line = `${CLAIM_TRAILER_KEY}: ${token}`;
-        const rows = parsed.filter((r) => r.body.includes(line));
-        if (rows.length === 0) {
-            results.set(pk, { evidence: 'absent', commits: [], currentBranch });
-            continue;
-        }
-        const commits: ClaimCommit[] = await Promise.all(
-            rows.slice(0, MAX_DETAILED_COMMITS).map(async ({ sha, subject }) => ({
-                sha,
-                subject,
-                inHistory: await isInHistory(sha),
-                refs: await refsContaining(sha),
-            }))
-        );
-        // Reachable from HEAD covers both "I merged their PR" and "we're on the
-        // same branch" — the creator's workflow doesn't change the answer.
-        const evidence: ClaimEvidence = commits.some((c) => c.inHistory) ? 'in-history' : 'elsewhere';
-        // Surface the most relevant commit first: one that's actually in the
-        // creator's history, if any.
-        commits.sort((a, b) => Number(b.inHistory) - Number(a.inHistory));
-        results.set(pk, { evidence, commits, currentBranch });
-    }
+  const results = new Map<string, ClaimEvidenceResult>();
+  const valid = Array.from(new Set(pubkeys))
+    .filter((pk) => PUBKEY_RE.test(pk))
+    .slice(0, MAX_CLAIMANTS_CHECKED);
+  for (const pk of pubkeys) {
+    results.set(pk, { evidence: 'unknown', commits: [] });
+  }
+  if (!bountyId?.trim() || valid.length === 0) {
     return results;
+  }
+  const tokenOf = new Map(valid.map((pk) => [pk, claimTrailerToken(bountyId, pk)]));
+
+  let records: string[];
+  try {
+    // One pass over every ref. `-F`: patterns match literally; several
+    // `--grep`s are OR-ed. Records are split on \x1e, fields on \x1f.
+    const out = await git([
+      'log',
+      '--all',
+      '--format=%H%x1f%s%x1f%B%x1e',
+      '-F',
+      ...[...tokenOf.values()].map((token) => `--grep=${CLAIM_TRAILER_KEY}: ${token}`),
+    ]);
+    records = out
+      ? out
+          .split('\x1e')
+          .map((r) => r.trim())
+          .filter(Boolean)
+      : [];
+  } catch {
+    // Not a git repo, git unavailable, or the command failed. "Couldn't
+    // check" is not "checked and found nothing".
+    return results;
+  }
+
+  const currentBranch = await currentBranchName();
+  const parsed = records.map((r) => {
+    const [sha, subject = '', body = ''] = r.split('\x1f');
+    return { sha, subject, body };
+  });
+
+  for (const [pk, token] of tokenOf) {
+    const line = `${CLAIM_TRAILER_KEY}: ${token}`;
+    const rows = parsed.filter((r) => r.body.includes(line));
+    if (rows.length === 0) {
+      results.set(pk, { evidence: 'absent', commits: [], currentBranch });
+      continue;
+    }
+    const commits: ClaimCommit[] = await Promise.all(
+      rows.slice(0, MAX_DETAILED_COMMITS).map(async ({ sha, subject }) => ({
+        sha,
+        subject,
+        inHistory: await isInHistory(sha),
+        refs: await refsContaining(sha),
+      }))
+    );
+    // Reachable from HEAD covers both "I merged their PR" and "we're on the
+    // same branch" — the creator's workflow doesn't change the answer.
+    const evidence: ClaimEvidence = commits.some((c) => c.inHistory) ? 'in-history' : 'elsewhere';
+    // Surface the most relevant commit first: one that's actually in the
+    // creator's history, if any.
+    commits.sort((a, b) => Number(b.inHistory) - Number(a.inHistory));
+    results.set(pk, { evidence, commits, currentBranch });
+  }
+  return results;
 }
 
 /**
@@ -263,59 +273,59 @@ export async function verifyClaimTrailers(
  * re-check finds the same thing it did before.
  */
 export async function fetchAllRemotes(): Promise<boolean> {
-    try {
-        await git(['fetch', '--all', '--quiet'], GIT_FETCH_TIMEOUT_MS);
-        return true;
-    } catch {
-        return false;
-    }
+  try {
+    await git(['fetch', '--all', '--quiet'], GIT_FETCH_TIMEOUT_MS);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** True when this workspace has at least one remote configured to fetch from. */
 export async function hasRemotes(): Promise<boolean> {
-    try {
-        return (await git(['remote'])).length > 0;
-    } catch {
-        return false;
-    }
+  try {
+    return (await git(['remote'])).length > 0;
+  } catch {
+    return false;
+  }
 }
 
 /** Reasons amending HEAD might surprise the user. Empty when it's a plain local commit. */
 export interface AmendRisks {
-    /** HEAD is already on a remote-tracking branch, so amending means a force-push. */
-    pushed: boolean;
-    /** HEAD is a merge commit. */
-    merge: boolean;
-    /** HEAD was authored by someone other than the configured git user. */
-    otherAuthor?: string;
+  /** HEAD is already on a remote-tracking branch, so amending means a force-push. */
+  pushed: boolean;
+  /** HEAD is a merge commit. */
+  merge: boolean;
+  /** HEAD was authored by someone other than the configured git user. */
+  otherAuthor?: string;
 }
 
 /** Check what amending HEAD would mean. Unknowns count as no risk found. */
 export async function headAmendRisks(): Promise<AmendRisks> {
-    const risks: AmendRisks = { pushed: false, merge: false };
-    try {
-        risks.pushed = (await git(['branch', '-r', '--contains', 'HEAD'])).length > 0;
-    } catch {
-        /* no remotes, or git failed */
+  const risks: AmendRisks = { pushed: false, merge: false };
+  try {
+    risks.pushed = (await git(['branch', '-r', '--contains', 'HEAD'])).length > 0;
+  } catch {
+    /* no remotes, or git failed */
+  }
+  try {
+    const parents = (await git(['log', '-1', '--format=%P'])).split(/\s+/).filter(Boolean);
+    risks.merge = parents.length > 1;
+  } catch {
+    /* unknown */
+  }
+  try {
+    const [author, me] = await Promise.all([
+      git(['log', '-1', '--format=%ae']),
+      git(['config', 'user.email']).catch(() => ''),
+    ]);
+    if (me && author && author.toLowerCase() !== me.toLowerCase()) {
+      risks.otherAuthor = author;
     }
-    try {
-        const parents = (await git(['log', '-1', '--format=%P'])).split(/\s+/).filter(Boolean);
-        risks.merge = parents.length > 1;
-    } catch {
-        /* unknown */
-    }
-    try {
-        const [author, me] = await Promise.all([
-            git(['log', '-1', '--format=%ae']),
-            git(['config', 'user.email']).catch(() => ''),
-        ]);
-        if (me && author && author.toLowerCase() !== me.toLowerCase()) {
-            risks.otherAuthor = author;
-        }
-    } catch {
-        /* unknown */
-    }
-    return risks;
+  } catch {
+    /* unknown */
+  }
+  return risks;
 }
 
 /**
@@ -331,35 +341,35 @@ export async function headAmendRisks(): Promise<AmendRisks> {
  * caller can surface something actionable (e.g. "no commits yet").
  */
 export async function addClaimTrailerToHead(bountyId: string, pubkey: string): Promise<string> {
-    if (!PUBKEY_RE.test(pubkey)) {
-        throw new Error('Refusing to write a malformed pubkey into a commit trailer');
-    }
-    if (!bountyId?.trim()) {
-        throw new Error('A bounty is required to derive the claim trailer');
-    }
-    await git([
-        'commit',
-        '--amend',
-        '--only',
-        '--no-edit',
-        '--trailer',
-        `${CLAIM_TRAILER_KEY}: ${claimTrailerToken(bountyId, pubkey)}`,
-    ]);
-    return git(['rev-parse', 'HEAD']);
+  if (!PUBKEY_RE.test(pubkey)) {
+    throw new Error('Refusing to write a malformed pubkey into a commit trailer');
+  }
+  if (!bountyId?.trim()) {
+    throw new Error('A bounty is required to derive the claim trailer');
+  }
+  await git([
+    'commit',
+    '--amend',
+    '--only',
+    '--no-edit',
+    '--trailer',
+    `${CLAIM_TRAILER_KEY}: ${claimTrailerToken(bountyId, pubkey)}`,
+  ]);
+  return git(['rev-parse', 'HEAD']);
 }
 
 /** True when HEAD's commit message already carries this claim's trailer. */
 export async function headHasClaimTrailer(bountyId: string, pubkey: string): Promise<boolean> {
-    if (!PUBKEY_RE.test(pubkey) || !bountyId?.trim()) {
-        return false;
-    }
-    try {
-        return (await git(['log', '-1', '--format=%B'])).includes(
-            `${CLAIM_TRAILER_KEY}: ${claimTrailerToken(bountyId, pubkey)}`
-        );
-    } catch {
-        return false;
-    }
+  if (!PUBKEY_RE.test(pubkey) || !bountyId?.trim()) {
+    return false;
+  }
+  try {
+    return (await git(['log', '-1', '--format=%B'])).includes(
+      `${CLAIM_TRAILER_KEY}: ${claimTrailerToken(bountyId, pubkey)}`
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -371,32 +381,36 @@ export async function headHasClaimTrailer(bountyId: string, pubkey: string): Pro
  * showing nothing.
  */
 export async function readCommitPatches(shas: string[]): Promise<string> {
-    const parts: string[] = [];
-    for (const sha of shas.slice(0, MAX_DETAILED_COMMITS)) {
-        try {
-            parts.push(
-                await git(['show', '--patch-with-stat', '--no-color', sha], GIT_TIMEOUT_MS, PATCH_MAX_BUFFER)
-            );
-        } catch {
-            try {
-                parts.push(
-                    `# Patch too large or unreadable — showing summary only\n\n` +
-                    (await git(['show', '--stat', '--no-color', sha]))
-                );
-            } catch {
-                parts.push(`# Could not read commit ${sha}`);
-            }
-        }
+  const parts: string[] = [];
+  for (const sha of shas.slice(0, MAX_DETAILED_COMMITS)) {
+    try {
+      parts.push(
+        await git(
+          ['show', '--patch-with-stat', '--no-color', sha],
+          GIT_TIMEOUT_MS,
+          PATCH_MAX_BUFFER
+        )
+      );
+    } catch {
+      try {
+        parts.push(
+          `# Patch too large or unreadable — showing summary only\n\n` +
+            (await git(['show', '--stat', '--no-color', sha]))
+        );
+      } catch {
+        parts.push(`# Could not read commit ${sha}`);
+      }
     }
-    return parts.join('\n\n');
+  }
+  return parts.join('\n\n');
 }
 
 /** True when the workspace has at least one commit to amend. */
 export async function hasCommits(): Promise<boolean> {
-    try {
-        await git(['rev-parse', 'HEAD']);
-        return true;
-    } catch {
-        return false;
-    }
+  try {
+    await git(['rev-parse', 'HEAD']);
+    return true;
+  } catch {
+    return false;
+  }
 }

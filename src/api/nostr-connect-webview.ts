@@ -105,12 +105,7 @@ const QR_STYLES = `
  * the page can't execute anything at all, which is what every view but the QR
  * one wants.
  */
-function page(
-  title: string,
-  body: string,
-  scriptNonce?: string,
-  extraStyles = ''
-): string {
+function page(title: string, body: string, scriptNonce?: string, extraStyles = ''): string {
   const csp = scriptNonce
     ? `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${scriptNonce}';`
     : `default-src 'none'; style-src 'unsafe-inline';`;
@@ -164,7 +159,10 @@ export function connectBanners(
 
 /** First paint — shown immediately so the panel is never blank while relays dial. */
 export function renderConnecting(): string {
-  return page('Connect to Nostr', `      <p style="text-align:center;">Connecting to Nostr relays…</p>`);
+  return page(
+    'Connect to Nostr',
+    `      <p style="text-align:center;">Connecting to Nostr relays…</p>`
+  );
 }
 
 /** Terminal state: not one configured relay answered. */
@@ -173,7 +171,9 @@ export function renderRelayFailure(relays: string[]): string {
     'Connect to Nostr',
     `      <div class="error">Could not reach any configured Nostr relay:<br>${relays
       .map(escapeHtml)
-      .join('<br>')}<br><br>Check your network, or adjust the <b>sattest.nostrRelays</b> setting.</div>`
+      .join(
+        '<br>'
+      )}<br><br>Check your network, or adjust the <b>sattest.nostrRelays</b> setting.</div>`
   );
 }
 

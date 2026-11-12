@@ -9,7 +9,6 @@ import { findTestItemById } from './test/test-item.util.js';
 // (jest hoists it above every import) and read back through the module.
 const mockStore = () => require('./bounty/bounty-store').__mockStore;
 
-
 jest.mock('./bounty/bounty-store', () => {
   const __mockStore = {
     fetchBounties: jest.fn().mockResolvedValue([]),
@@ -318,13 +317,17 @@ describe('extension', () => {
     it('registers an auth refresher that reconnects a stale signer session', async () => {
       const { setAuthRefresher } = require('./api/user-signer');
       (setAuthRefresher as jest.Mock).mockClear();
-      (connectNostr as jest.Mock).mockClear().mockResolvedValue({ userPubkey: 'pk', userHandle: '@me' });
+      (connectNostr as jest.Mock)
+        .mockClear()
+        .mockResolvedValue({ userPubkey: 'pk', userHandle: '@me' });
 
       await activate(createMockContext());
 
       // The API layer was handed a refresher at activation.
       expect(setAuthRefresher).toHaveBeenCalledWith(expect.any(Function));
-      const refresher = (setAuthRefresher as jest.Mock).mock.calls.at(-1)![0] as () => Promise<boolean>;
+      const refresher = (setAuthRefresher as jest.Mock).mock.calls.at(
+        -1
+      )![0] as () => Promise<boolean>;
 
       // Invoking it reconnects Nostr (with the session-expired notice) and
       // resolves truthy so authedFetch knows to retry.
@@ -459,9 +462,7 @@ describe('extension', () => {
 
     it('handles missing test item in attachTestItems', async () => {
       (findTestItemById as jest.Mock).mockReturnValue(undefined);
-      mockStore().fetchBounties.mockResolvedValue([
-        { testId: '/missing-test', amountSats: 1000 },
-      ]);
+      mockStore().fetchBounties.mockResolvedValue([{ testId: '/missing-test', amountSats: 1000 }]);
 
       const context = createMockContext();
       await activate(context);
@@ -481,7 +482,7 @@ describe('extension', () => {
         }
       );
       await activate(createMockContext());
-      if (!captured){
+      if (!captured) {
         throw new Error(`${commandId} not registered`);
       }
       return captured;
@@ -616,7 +617,10 @@ describe('extension', () => {
       const { getNostrUserPubkey } = require('./state');
       (getNostrUserPubkey as jest.Mock).mockResolvedValue('npub-pub');
       (vscode.window.showInputBox as jest.Mock).mockResolvedValue('nostr+walletconnect://abc');
-      (vscode.window.showQuickPick as jest.Mock).mockResolvedValue({ label: 'Skip', value: undefined });
+      (vscode.window.showQuickPick as jest.Mock).mockResolvedValue({
+        label: 'Skip',
+        value: undefined,
+      });
 
       const { setNwcUri } = require('./api/nwc.api');
       (setNwcUri as jest.Mock).mockResolvedValue('ok');

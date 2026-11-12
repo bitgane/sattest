@@ -112,7 +112,6 @@ const FETCH_ERROR_TOAST_COOLDOWN_MS = 10_000;
 // repository stops warning and a new problem is still reported.
 let lastIdentityWarning: string | undefined;
 
-
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
@@ -133,7 +132,9 @@ export function assertSignedAsRequested(
     event.content === template.content &&
     JSON.stringify(event.tags) === JSON.stringify(template.tags);
   if (!same) {
-    throw new Error('Your Nostr signer returned a different event than the one Sattest asked it to sign.');
+    throw new Error(
+      'Your Nostr signer returned a different event than the one Sattest asked it to sign.'
+    );
   }
   if (expectedPubkey && event.pubkey !== expectedPubkey) {
     throw new Error(
@@ -190,7 +191,9 @@ export class BountyStore {
   private async requireIdentity(): Promise<RepoIdentity> {
     const identity = await this.deps.identity();
     if (!identity) {
-      throw new Error('Sattest needs a git repository with at least one commit to manage bounties.');
+      throw new Error(
+        'Sattest needs a git repository with at least one commit to manage bounties.'
+      );
     }
     return identity;
   }
@@ -234,7 +237,12 @@ export class BountyStore {
 
   /** Load this repository's bounties (newest first). Never throws unless asked. */
   async fetchBounties(options: FetchBountiesOptions = {}): Promise<BountyInfo[]> {
-    const { includeInactive = false, testIds, notifyOnError = true, throwOnError = false } = options;
+    const {
+      includeInactive = false,
+      testIds,
+      notifyOnError = true,
+      throwOnError = false,
+    } = options;
     const identity = await this.deps.identity();
     if (!identity) {
       return [];
@@ -447,7 +455,7 @@ export class BountyStore {
   async readClaimPayoutAddress(claim: ClaimInfo): Promise<string | undefined> {
     try {
       return await decryptClaimLnurl(claim, (sender, ct) =>
-        this.deps.decrypt(sender, ct, 'reading the claim\'s payout address')
+        this.deps.decrypt(sender, ct, "reading the claim's payout address")
       );
     } catch (err) {
       console.warn('[readClaimPayoutAddress] could not decrypt:', err);
@@ -472,10 +480,11 @@ export class BountyStore {
         }),
       decryptLnurl: (claim) =>
         decryptClaimLnurl(claim, (sender, ct) =>
-          this.deps.decrypt(sender, ct, 'reading the claim\'s payout address')
+          this.deps.decrypt(sender, ct, "reading the claim's payout address")
         ),
       fetchInvoice:
-        this.deps.fetchInvoice ?? ((lnurl, msat, comment) => fetchInvoiceForAmount(lnurl, msat, comment)),
+        this.deps.fetchInvoice ??
+        ((lnurl, msat, comment) => fetchInvoiceForAmount(lnurl, msat, comment)),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       settleMs: this.deps.settleMs,
     };
@@ -618,7 +627,9 @@ export class BountyStore {
   }
 
   /** Pre-check a payout address's sendable range; null when unknown. */
-  async getLnurlLimits(lnurl: string): Promise<{ minSendable: number; maxSendable: number } | null> {
+  async getLnurlLimits(
+    lnurl: string
+  ): Promise<{ minSendable: number; maxSendable: number } | null> {
     try {
       return await (this.deps.lnurlLimits ?? fetchLnurlLimits)(lnurl.trim());
     } catch {
@@ -665,9 +676,7 @@ export function rankBounties(
 ): BountyInfo[] {
   const trustedHex = toPubkeySet(trusted);
   const rank = (b: BountyInfo) => (b.creatorId === me ? 0 : trustedHex.has(b.creatorId) ? 1 : 2);
-  return [...bounties].sort(
-    (a, b) => rank(a) - rank(b) || b.eventCreatedAt - a.eventCreatedAt
-  );
+  return [...bounties].sort((a, b) => rank(a) - rank(b) || b.eventCreatedAt - a.eventCreatedAt);
 }
 
 // --- Module-level instance used by the commands ---------------------------------
@@ -709,7 +718,6 @@ export function initBountyStore(opts: {
   });
   return store;
 }
-
 
 export function disposeBountyStore(): void {
   relayClient?.close();

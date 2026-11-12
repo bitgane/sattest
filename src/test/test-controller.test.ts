@@ -1,5 +1,7 @@
 import * as vscode from 'vscode';
-import { DISCOVERY_EXCLUDE, isExcludedPath,
+import {
+  DISCOVERY_EXCLUDE,
+  isExcludedPath,
   myTestController,
   registerTests,
   activateTestController,

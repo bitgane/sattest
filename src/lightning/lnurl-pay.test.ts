@@ -122,14 +122,17 @@ describe('fetchInvoiceForAmount', () => {
 
   it('refuses a callback pointing into a private network', async () => {
     const { fetchImpl } = fakeServer({
-      'https://example.com/.well-known/lnurlp/alice': { ...payRequest, callback: 'https://127.0.0.1/cb' },
+      'https://example.com/.well-known/lnurlp/alice': {
+        ...payRequest,
+        callback: 'https://127.0.0.1/cb',
+      },
     });
     await expect(
       fetchInvoiceForAmount('alice@example.com', 250_000_000, undefined, { fetchImpl })
     ).rejects.toThrow(/non-public/);
   });
 
-  it('reports LNURL error responses without repeating the server\'s text', async () => {
+  it("reports LNURL error responses without repeating the server's text", async () => {
     const { fetchImpl } = fakeServer({
       'https://example.com/.well-known/lnurlp/alice': {
         status: 'ERROR',
@@ -147,7 +150,10 @@ describe('fetchInvoiceForAmount', () => {
     it.each([
       ['Alice@Example.com', 'alice@example.com'],
       ['  lightning:alice@example.com ', 'alice@example.com'],
-      ['LNURL1DP68GURN8GHJ7UM9WFMXJCM99E3K7MF0V9CXJ0M385EKVCENXC6R2C35XVUKXEFCV5MKVV34X5EKZD3EV56NYD3HXQURZEPEXEJXXEPNXSCRVWFNV9NXZCN9XQ6XYEFHVGCXXCMYXYMNSERXFQ5FNS', null],
+      [
+        'LNURL1DP68GURN8GHJ7UM9WFMXJCM99E3K7MF0V9CXJ0M385EKVCENXC6R2C35XVUKXEFCV5MKVV34X5EKZD3EV56NYD3HXQURZEPEXEJXXEPNXSCRVWFNV9NXZCN9XQ6XYEFHVGCXXCMYXYMNSERXFQ5FNS',
+        null,
+      ],
       ['https://pay.example.com/lnurlp/alice', 'https://pay.example.com/lnurlp/alice'],
     ])('accepts %s', (input, expected) => {
       const out = parsePayoutAddress(input);
@@ -169,7 +175,9 @@ describe('fetchInvoiceForAmount', () => {
   });
 
   it('reports the sendable range', async () => {
-    const { fetchImpl } = fakeServer({ 'https://example.com/.well-known/lnurlp/alice': payRequest });
+    const { fetchImpl } = fakeServer({
+      'https://example.com/.well-known/lnurlp/alice': payRequest,
+    });
     await expect(fetchLnurlLimits('alice@example.com', { fetchImpl })).resolves.toEqual({
       minSendable: 1_000,
       maxSendable: 500_000_000,

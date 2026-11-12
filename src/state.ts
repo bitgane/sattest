@@ -68,7 +68,6 @@ export async function setNostrBunkerPointer(value: string): Promise<void> {
   await getContext().secrets.store(NOSTR_BUNKER_POINTER, value);
 }
 
-
 // Nostr relays.
 //
 // Security: `nostrRelays` is declared `machine`-scoped in package.json, and we
@@ -104,9 +103,7 @@ export const DEFAULT_BOUNTY_RELAYS = [
 ];
 
 export const getBountyRelays = (): string[] => {
-  const inspected = vscode.workspace
-    .getConfiguration('sattest')
-    .inspect<string[]>('bountyRelays');
+  const inspected = vscode.workspace.getConfiguration('sattest').inspect<string[]>('bountyRelays');
   const candidate = inspected?.globalValue ?? inspected?.defaultValue;
   const relays = Array.isArray(candidate) ? candidate.filter(isSafeRelayUrl) : [];
   return relays.length > 0 ? relays : DEFAULT_BOUNTY_RELAYS;
@@ -160,4 +157,3 @@ export function getNwcMeta(): NwcMeta | undefined {
 export async function setNwcMeta(value: NwcMeta | undefined): Promise<void> {
   await getContext().globalState.update(NWC_META_KEY, value);
 }
-

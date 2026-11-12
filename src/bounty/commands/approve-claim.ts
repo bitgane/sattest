@@ -134,9 +134,7 @@ export const approveClaimCommand = (
     };
 
     const destinationLine = await payoutDestination(pendingClaim);
-    if (
-      !(await confirmPayout(bounty, test.label, pendingClaim, chosen.result, destinationLine))
-    ) {
+    if (!(await confirmPayout(bounty, test.label, pendingClaim, chosen.result, destinationLine))) {
       return;
     }
 
@@ -170,8 +168,8 @@ export const approveClaimCommand = (
         // pay the claimant twice. The claim stays held and is reconciled
         // against the wallet on the next approve.
         showWarning(
-          'Couldn\'t confirm this payout — your wallet may have already sent it. ' +
-            'The claim is on hold so it can\'t be paid twice. Don\'t resend from ' +
+          "Couldn't confirm this payout — your wallet may have already sent it. " +
+            "The claim is on hold so it can't be paid twice. Don't resend from " +
             'your wallet; click the "Payout Processing" lens in a minute to re-check.'
         );
         // Reflect the on-hold state so the lens stops offering Approve.
@@ -194,7 +192,7 @@ export const approveClaimCommand = (
             modal: true,
             detail:
               `Sattest can't tell. ${result.detail}\n\n` +
-              'Check the sending wallet\'s history for an outgoing payment of ' +
+              "Check the sending wallet's history for an outgoing payment of " +
               `${bounty.amountSats} sats (or ask the claimant whether it arrived), then choose:\n\n` +
               '• "It was paid" closes the claim out. No further payment is made.\n' +
               '• "It was NOT paid" unlocks the claim so you can pay it from your ' +
@@ -217,9 +215,7 @@ export const approveClaimCommand = (
           return;
         }
 
-        setChosenClaimStatus(
-          choice === 'It was paid' ? claimStatusApproved : claimStatusPending
-        );
+        setChosenClaimStatus(choice === 'It was paid' ? claimStatusApproved : claimStatusPending);
         bounties.set(test.id, bounty);
         onBountiesChangedEmitter.fire();
 
@@ -257,7 +253,7 @@ export const approveClaimCommand = (
       if (typeof result === 'object' && announcementsEnabled() && pendingClaim.publicConsent) {
         const share = await showInfo(
           'The claimant agreed to a public payout announcement. Announce this payout on Nostr? ' +
-            'This makes the test name, amount, repository and the claimant\'s Nostr key public.',
+            "This makes the test name, amount, repository and the claimant's Nostr key public.",
           'Announce publicly',
           'Keep private'
         );
@@ -284,7 +280,7 @@ async function ensureWalletConnected(): Promise<boolean> {
   let nwc = await getNwcStatus();
   if (!nwc.configured) {
     const choice = await showWarning(
-      'Your Lightning wallet (NWC) isn\'t connected, so this payout can\'t be sent. Connect it to complete the approval.',
+      "Your Lightning wallet (NWC) isn't connected, so this payout can't be sent. Connect it to complete the approval.",
       'Connect Wallet',
       'Cancel'
     );
@@ -294,9 +290,7 @@ async function ensureWalletConnected(): Promise<boolean> {
     await vscode.commands.executeCommand('sattest.connectWallet');
     nwc = await getNwcStatus();
     if (!nwc.configured) {
-      showWarning(
-        'Lightning wallet still not connected — claim not approved.'
-      );
+      showWarning('Lightning wallet still not connected — claim not approved.');
       return false;
     }
   }
@@ -342,10 +336,8 @@ async function pickClaim(
     absent: 2,
     unknown: 3,
   };
-  const byEvidence = (
-    a: { result: ClaimEvidenceResult },
-    b: { result: ClaimEvidenceResult }
-  ) => rank[a.result.evidence] - rank[b.result.evidence];
+  const byEvidence = (a: { result: ClaimEvidenceResult }, b: { result: ClaimEvidenceResult }) =>
+    rank[a.result.evidence] - rank[b.result.evidence];
   scored.sort(byEvidence);
 
   // Nothing found anywhere, but there are remotes to ask — the commits may
@@ -361,7 +353,7 @@ async function pickClaim(
     (await hasRemotes())
   ) {
     const choice = await showInfo(
-      'No commit in this repo carries this claimant\'s key yet. Fetch from your remotes and re-check?',
+      "No commit in this repo carries this claimant's key yet. Fetch from your remotes and re-check?",
       'Fetch and re-check',
       'Continue anyway'
     );
@@ -462,7 +454,7 @@ async function confirmPayout(
       {
         modal: true,
         detail:
-          'Sattest couldn\'t confirm the last attempt. It will ask your wallet ' +
+          "Sattest couldn't confirm the last attempt. It will ask your wallet " +
           'whether the payment went through, and only send again if your wallet ' +
           'confirms it did not.',
       },

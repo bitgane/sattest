@@ -8,11 +8,7 @@ import {
 } from './bounty/bounty.util.js';
 import { BountyInfo } from './bounty/bounty.types.js';
 import { BountyCodeLensProvider } from './bounty/bounty-code-lens.js';
-import {
-  disposeBountyStore,
-  initBountyStore,
-  rankBounties,
-} from './bounty/bounty-store.js';
+import { disposeBountyStore, initBountyStore, rankBounties } from './bounty/bounty-store.js';
 import { buildTestItemIndex, findTestItemById } from './test/test-item.util.js';
 import { activateTestController, myTestController } from './test/test-controller.js';
 import { CustomTestItem } from './test/test-item-wrapper.js';
@@ -93,10 +89,11 @@ export async function activate(context: vscode.ExtensionContext) {
   // Teach the signer layer how to recover a stale signer session: reopen
   // Connect-to-Nostr so the user re-pairs, then retry. Registered once here so
   // the api modules don't need to import the command/webview layer.
-  setAuthRefresher(async () =>
-    !!(await connectNostr(context, onBountiesChangedEmitter, {
-      noticeMessage: 'Your Nostr signer session expired — reconnect to continue.',
-    }))
+  setAuthRefresher(
+    async () =>
+      !!(await connectNostr(context, onBountiesChangedEmitter, {
+        noticeMessage: 'Your Nostr signer session expired — reconnect to continue.',
+      }))
   );
 
   // Activate Test Controller & register tests
@@ -264,7 +261,6 @@ export async function activate(context: vscode.ExtensionContext) {
   } else {
     void consent.then((ok) => ok && startRelayWork()).catch(() => undefined);
   }
-
 }
 
 function attachTestItems(ranked: BountyInfo[], bounties: Map<string, BountyInfo>) {

@@ -22,12 +22,12 @@ import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 
 export interface FetchGuardOptions {
-    /**
-     * Allow plaintext http and private/loopback addresses. Only for tests that
-     * run a local LNURL server — never set from configuration a repository
-     * could influence.
-     */
-    allowPrivateNetwork?: boolean;
+  /**
+   * Allow plaintext http and private/loopback addresses. Only for tests that
+   * run a local LNURL server — never set from configuration a repository
+   * could influence.
+   */
+  allowPrivateNetwork?: boolean;
 }
 
 /**
@@ -38,27 +38,47 @@ export interface FetchGuardOptions {
  * parse as an IP is treated as blocked (fail closed).
  */
 export function isBlockedAddress(addr: string): boolean {
-    const family = isIP(addr);
-    if (family === 4) {return isBlockedIPv4(addr);}
-    if (family === 6) {return isBlockedIPv6(addr);}
-    return true;
+  const family = isIP(addr);
+  if (family === 4) {
+    return isBlockedIPv4(addr);
+  }
+  if (family === 6) {
+    return isBlockedIPv6(addr);
+  }
+  return true;
 }
 
 function isBlockedIPv4(addr: string): boolean {
-    const parts = addr.split('.').map((p) => Number(p));
-    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
-        return true;
-    }
-    const [a, b] = parts;
-    if (a === 0) {return true;} // 0.0.0.0/8 "this host"
-    if (a === 10) {return true;} // 10.0.0.0/8 private
-    if (a === 127) {return true;} // 127.0.0.0/8 loopback
-    if (a === 169 && b === 254) {return true;} // 169.254.0.0/16 link-local (cloud metadata)
-    if (a === 172 && b >= 16 && b <= 31) {return true;} // 172.16.0.0/12 private
-    if (a === 192 && b === 168) {return true;} // 192.168.0.0/16 private
-    if (a === 100 && b >= 64 && b <= 127) {return true;} // 100.64.0.0/10 CGNAT
-    if (a >= 224) {return true;} // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved
-    return false;
+  const parts = addr.split('.').map((p) => Number(p));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a, b] = parts;
+  if (a === 0) {
+    return true;
+  } // 0.0.0.0/8 "this host"
+  if (a === 10) {
+    return true;
+  } // 10.0.0.0/8 private
+  if (a === 127) {
+    return true;
+  } // 127.0.0.0/8 loopback
+  if (a === 169 && b === 254) {
+    return true;
+  } // 169.254.0.0/16 link-local (cloud metadata)
+  if (a === 172 && b >= 16 && b <= 31) {
+    return true;
+  } // 172.16.0.0/12 private
+  if (a === 192 && b === 168) {
+    return true;
+  } // 192.168.0.0/16 private
+  if (a === 100 && b >= 64 && b <= 127) {
+    return true;
+  } // 100.64.0.0/10 CGNAT
+  if (a >= 224) {
+    return true;
+  } // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved
+  return false;
 }
 
 /**
@@ -69,38 +89,66 @@ function isBlockedIPv4(addr: string): boolean {
  * only a sliver of the fe80::/10 link-local range.
  */
 function isBlockedIPv6(raw: string): boolean {
-    const h = parseIPv6(raw);
-    if (!h) {return true;} // fail closed
+  const h = parseIPv6(raw);
+  if (!h) {
+    return true;
+  } // fail closed
 
-    if (h.every((g) => g === 0)) {return true;} // :: unspecified
-    if (h.slice(0, 7).every((g) => g === 0) && h[7] === 1) {return true;} // ::1 loopback
+  if (h.every((g) => g === 0)) {
+    return true;
+  } // :: unspecified
+  if (h.slice(0, 7).every((g) => g === 0) && h[7] === 1) {
+    return true;
+  } // ::1 loopback
 
-    // Forms that carry an IPv4 address the packet can actually reach: judge
-    // them by that address, with the IPv4 rules.
-    const embedded = embeddedIPv4(h);
-    if (embedded) {return isBlockedIPv4(embedded);}
-    // NAT64 local-use 64:ff9b:1::/48 (RFC 8215): the embedded IPv4 position
-    // depends on the operator's prefix length, so it can't be decoded reliably.
-    if (h[0] === 0x64 && h[1] === 0xff9b && h[2] === 1) {return true;}
+  // Forms that carry an IPv4 address the packet can actually reach: judge
+  // them by that address, with the IPv4 rules.
+  const embedded = embeddedIPv4(h);
+  if (embedded) {
+    return isBlockedIPv4(embedded);
+  }
+  // NAT64 local-use 64:ff9b:1::/48 (RFC 8215): the embedded IPv4 position
+  // depends on the operator's prefix length, so it can't be decoded reliably.
+  if (h[0] === 0x64 && h[1] === 0xff9b && h[2] === 1) {
+    return true;
+  }
 
-    if ((h[0] & 0xfe00) === 0xfc00) {return true;} // fc00::/7 unique-local
-    if ((h[0] & 0xffc0) === 0xfe80) {return true;} // fe80::/10 link-local
-    if ((h[0] & 0xffc0) === 0xfec0) {return true;} // fec0::/10 site-local (deprecated)
-    if ((h[0] & 0xff00) === 0xff00) {return true;} // ff00::/8 multicast
-    return false;
+  if ((h[0] & 0xfe00) === 0xfc00) {
+    return true;
+  } // fc00::/7 unique-local
+  if ((h[0] & 0xffc0) === 0xfe80) {
+    return true;
+  } // fe80::/10 link-local
+  if ((h[0] & 0xffc0) === 0xfec0) {
+    return true;
+  } // fec0::/10 site-local (deprecated)
+  if ((h[0] & 0xff00) === 0xff00) {
+    return true;
+  } // ff00::/8 multicast
+  return false;
 }
 
 /** The dotted-quad IPv4 address carried by an IPv6 address, if any. */
 function embeddedIPv4(h: number[]): string | undefined {
-    const zero = (from: number, to: number) => h.slice(from, to).every((g) => g === 0);
-    const v4 = (hi: number, lo: number) => `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`;
+  const zero = (from: number, to: number) => h.slice(from, to).every((g) => g === 0);
+  const v4 = (hi: number, lo: number) => `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`;
 
-    if (zero(0, 5) && h[5] === 0xffff) {return v4(h[6], h[7]);} // ::ffff:0:0/96 IPv4-mapped
-    if (zero(0, 4) && h[4] === 0xffff && h[5] === 0) {return v4(h[6], h[7]);} // ::ffff:0:0:0/96 IPv4-translated
-    if (zero(0, 6)) {return v4(h[6], h[7]);} // ::/96 IPv4-compatible (deprecated)
-    if (h[0] === 0x64 && h[1] === 0xff9b && zero(2, 6)) {return v4(h[6], h[7]);} // 64:ff9b::/96 NAT64
-    if (h[0] === 0x2002) {return v4(h[1], h[2]);} // 2002::/16 6to4
-    return undefined;
+  if (zero(0, 5) && h[5] === 0xffff) {
+    return v4(h[6], h[7]);
+  } // ::ffff:0:0/96 IPv4-mapped
+  if (zero(0, 4) && h[4] === 0xffff && h[5] === 0) {
+    return v4(h[6], h[7]);
+  } // ::ffff:0:0:0/96 IPv4-translated
+  if (zero(0, 6)) {
+    return v4(h[6], h[7]);
+  } // ::/96 IPv4-compatible (deprecated)
+  if (h[0] === 0x64 && h[1] === 0xff9b && zero(2, 6)) {
+    return v4(h[6], h[7]);
+  } // 64:ff9b::/96 NAT64
+  if (h[0] === 0x2002) {
+    return v4(h[1], h[2]);
+  } // 2002::/16 6to4
+  return undefined;
 }
 
 /**
@@ -109,28 +157,38 @@ function embeddedIPv4(h: number[]): string | undefined {
  * `%zone` suffix.
  */
 function parseIPv6(raw: string): number[] | undefined {
-    let addr = raw.toLowerCase();
-    const zone = addr.indexOf('%');
-    if (zone !== -1) {addr = addr.slice(0, zone);}
+  let addr = raw.toLowerCase();
+  const zone = addr.indexOf('%');
+  if (zone !== -1) {
+    addr = addr.slice(0, zone);
+  }
 
-    // A trailing dotted quad (::ffff:1.2.3.4) becomes two hex groups.
-    const dotted = addr.match(/^(.*:)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-    if (dotted) {
-        const [a, b, c, d] = dotted.slice(2).map(Number);
-        if ([a, b, c, d].some((n) => n > 255)) {return undefined;}
-        addr = `${dotted[1]}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  // A trailing dotted quad (::ffff:1.2.3.4) becomes two hex groups.
+  const dotted = addr.match(/^(.*:)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (dotted) {
+    const [a, b, c, d] = dotted.slice(2).map(Number);
+    if ([a, b, c, d].some((n) => n > 255)) {
+      return undefined;
     }
+    addr = `${dotted[1]}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
 
-    const halves = addr.split('::');
-    if (halves.length > 2) {return undefined;}
-    const head = halves[0] ? halves[0].split(':') : [];
-    const tail = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
-    const gap = 8 - head.length - tail.length;
-    if (halves.length === 2 ? gap < 1 : gap !== 0) {return undefined;}
+  const halves = addr.split('::');
+  if (halves.length > 2) {
+    return undefined;
+  }
+  const head = halves[0] ? halves[0].split(':') : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const gap = 8 - head.length - tail.length;
+  if (halves.length === 2 ? gap < 1 : gap !== 0) {
+    return undefined;
+  }
 
-    const groups = [...head, ...Array<string>(halves.length === 2 ? gap : 0).fill('0'), ...tail];
-    if (groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) {return undefined;}
-    return groups.map((g) => parseInt(g, 16));
+  const groups = [...head, ...Array<string>(halves.length === 2 ? gap : 0).fill('0'), ...tail];
+  if (groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) {
+    return undefined;
+  }
+  return groups.map((g) => parseInt(g, 16));
 }
 
 /**
@@ -140,44 +198,44 @@ function parseIPv6(raw: string): number[] | undefined {
  *   - and does not resolve to a private/loopback/link-local IP.
  */
 export async function assertPublicHttpUrl(
-    rawUrl: string,
-    opts: FetchGuardOptions = {},
+  rawUrl: string,
+  opts: FetchGuardOptions = {}
 ): Promise<void> {
-    let url: URL;
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw new Error('Refusing to fetch an invalid URL');
+  }
+
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    throw new Error(`Refusing to fetch a non-http(s) URL (${url.protocol})`);
+  }
+  if (opts.allowPrivateNetwork) {
+    return;
+  }
+  if (url.protocol === 'http:') {
+    throw new Error('Refusing to fetch a plaintext http:// URL');
+  }
+
+  // Strip IPv6 brackets ("[::1]" → "::1") before classifying.
+  const hostname = url.hostname.replace(/^\[/, '').replace(/\]$/, '');
+
+  let addresses: string[];
+  if (isIP(hostname)) {
+    addresses = [hostname];
+  } else {
     try {
-        url = new URL(rawUrl);
+      const records = await lookup(hostname, { all: true });
+      addresses = records.map((r) => r.address);
     } catch {
-        throw new Error('Refusing to fetch an invalid URL');
+      throw new Error('Refusing to fetch: could not resolve URL host');
     }
+  }
 
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-        throw new Error(`Refusing to fetch a non-http(s) URL (${url.protocol})`);
-    }
-    if (opts.allowPrivateNetwork) {
-        return;
-    }
-    if (url.protocol === 'http:') {
-        throw new Error('Refusing to fetch a plaintext http:// URL');
-    }
-
-    // Strip IPv6 brackets ("[::1]" → "::1") before classifying.
-    const hostname = url.hostname.replace(/^\[/, '').replace(/\]$/, '');
-
-    let addresses: string[];
-    if (isIP(hostname)) {
-        addresses = [hostname];
-    } else {
-        try {
-            const records = await lookup(hostname, { all: true });
-            addresses = records.map((r) => r.address);
-        } catch {
-            throw new Error('Refusing to fetch: could not resolve URL host');
-        }
-    }
-
-    if (addresses.length === 0 || addresses.some(isBlockedAddress)) {
-        throw new Error('Refusing to fetch a URL that resolves to a non-public address');
-    }
+  if (addresses.length === 0 || addresses.some(isBlockedAddress)) {
+    throw new Error('Refusing to fetch a URL that resolves to a non-public address');
+  }
 }
 
 /**
@@ -195,24 +253,24 @@ export async function assertPublicHttpUrl(
  * rather than falling back to an uncapped parse when no bounded stream exists.
  */
 export async function readJsonCapped(resp: { body: unknown }, maxBytes = 65_536): Promise<unknown> {
-    const body = bodyStream(resp);
-    if (!body) {
-        throw new Error('Refusing to read a response body without a bounded stream');
+  const body = bodyStream(resp);
+  if (!body) {
+    throw new Error('Refusing to read a response body without a bounded stream');
+  }
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of body) {
+    total += chunk.length;
+    if (total > maxBytes) {
+      // Tear the stream down rather than just abandoning it — an
+      // unconsumed body holds its socket open, so throwing alone would
+      // let the same attacker exhaust connections instead of memory.
+      releaseBody(body);
+      throw new Error(`Response body exceeds ${maxBytes} bytes — refusing to parse`);
     }
-    const chunks: Buffer[] = [];
-    let total = 0;
-    for await (const chunk of body) {
-        total += chunk.length;
-        if (total > maxBytes) {
-            // Tear the stream down rather than just abandoning it — an
-            // unconsumed body holds its socket open, so throwing alone would
-            // let the same attacker exhaust connections instead of memory.
-            releaseBody(body);
-            throw new Error(`Response body exceeds ${maxBytes} bytes — refusing to parse`);
-        }
-        chunks.push(Buffer.from(chunk));
-    }
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    chunks.push(Buffer.from(chunk));
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
 /**
@@ -231,28 +289,28 @@ export async function readJsonCapped(resp: { body: unknown }, maxBytes = 65_536)
  * only ever lands in an error message or a log line.
  */
 export async function readTextCapped(resp: { body: unknown }, maxBytes = 2048): Promise<string> {
-    const body = bodyStream(resp);
-    if (!body) {
-        return '';
+  const body = bodyStream(resp);
+  if (!body) {
+    return '';
+  }
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    for await (const chunk of body) {
+      const remaining = maxBytes - total;
+      if (chunk.length >= remaining) {
+        chunks.push(Buffer.from(chunk.subarray(0, remaining)));
+        releaseBody(body);
+        return `${Buffer.concat(chunks).toString('utf8')}… (truncated)`;
+      }
+      chunks.push(Buffer.from(chunk));
+      total += chunk.length;
     }
-    const chunks: Buffer[] = [];
-    let total = 0;
-    try {
-        for await (const chunk of body) {
-            const remaining = maxBytes - total;
-            if (chunk.length >= remaining) {
-                chunks.push(Buffer.from(chunk.subarray(0, remaining)));
-                releaseBody(body);
-                return `${Buffer.concat(chunks).toString('utf8')}… (truncated)`;
-            }
-            chunks.push(Buffer.from(chunk));
-            total += chunk.length;
-        }
-    } catch {
-        // Mid-read failure on an already-failing request — return whatever we
-        // got rather than masking the original error with a read error.
-    }
-    return Buffer.concat(chunks).toString('utf8');
+  } catch {
+    // Mid-read failure on an already-failing request — return whatever we
+    // got rather than masking the original error with a read error.
+  }
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 /**
@@ -261,23 +319,23 @@ export async function readTextCapped(resp: { body: unknown }, maxBytes = 2048): 
  * undici's web ReadableStream (both async-iterable on Node 22).
  */
 function bodyStream(resp: { body: unknown }): AsyncIterable<Uint8Array> | undefined {
-    const body = resp?.body as AsyncIterable<Uint8Array> | null | undefined;
-    if (!body || typeof (body as never)[Symbol.asyncIterator] !== 'function') {
-        return undefined;
-    }
-    return body;
+  const body = resp?.body as AsyncIterable<Uint8Array> | null | undefined;
+  if (!body || typeof (body as never)[Symbol.asyncIterator] !== 'function') {
+    return undefined;
+  }
+  return body;
 }
 
 /** Best-effort teardown so an abandoned body doesn't hold its socket open. */
 function releaseBody(body: unknown): void {
-    try {
-        const b = body as { destroy?: () => void; cancel?: () => Promise<void> };
-        if (typeof b.destroy === 'function') {
-            b.destroy();
-        } else if (typeof b.cancel === 'function') {
-            void b.cancel();
-        }
-    } catch {
-        /* best effort — teardown must never mask the caller's error */
+  try {
+    const b = body as { destroy?: () => void; cancel?: () => Promise<void> };
+    if (typeof b.destroy === 'function') {
+      b.destroy();
+    } else if (typeof b.cancel === 'function') {
+      void b.cancel();
     }
+  } catch {
+    /* best effort — teardown must never mask the caller's error */
+  }
 }

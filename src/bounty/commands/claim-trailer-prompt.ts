@@ -58,7 +58,10 @@ export async function runAddClaimTrailer(bountyId: string, pubkey: string): Prom
     if (concerns.length > 0) {
       const ok = await showWarning(
         `Tag your latest commit anyway? ${concerns.join('; ')}.`,
-        { modal: true, detail: 'Only the commit message changes. Nothing you have staged is added.' },
+        {
+          modal: true,
+          detail: 'Only the commit message changes. Nothing you have staged is added.',
+        },
         'Tag it'
       );
       if (ok !== 'Tag it') {

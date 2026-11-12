@@ -8,7 +8,11 @@ import { connectNostr } from '../../api/nostr.api.js';
 import { getNostrUserPubkey } from '../../state.js';
 import { getNwcStatus } from '../../api/nwc.api.js';
 import { SignerCancelledError } from '../../api/signer-errors.js';
-import { announcementsEnabled, MAX_BOUNTY_SATS, MIN_BOUNTY_SATS } from '../../api/nostr-protocol.js';
+import {
+  announcementsEnabled,
+  MAX_BOUNTY_SATS,
+  MIN_BOUNTY_SATS,
+} from '../../api/nostr-protocol.js';
 import { describeRepoIdentityFailure, getRepoIdentity } from '../../git/repo-identity.js';
 
 export const addBountyCommand = (

@@ -5,6 +5,7 @@
 There is **no Sattest server**. Bounties and claims are signed [Nostr](https://nostr.com) events stored on relays you choose, and payouts run inside your own VS Code. Nobody holds your funds, your wallet connection, or your bounty data.
 
 Do you...
+
 - have tests, but not the time to get them to pass?
 - have difficulty getting old tests to pass?
 - want to encourage test-driven development (TDD) on your team?
@@ -76,14 +77,14 @@ flow launches automatically.
 
 ### Where your data lives
 
-| What | Where | Who can read it |
-| --- | --- | --- |
-| Bounty (test, amount, repo name) | Nostr relays (`sattest.bountyRelays`) | Anyone with a copy of the repository |
-| Bounty status and payout receipt | Nostr relays | Anyone |
-| Claim (who claimed) | Nostr relays | Anyone with the repository id |
-| Claimant's payout address | Nostr relays, encrypted | Only the bounty creator |
-| Your wallet connection (NWC) | VS Code secret storage on your machine | Only you |
-| Payout journal (in-flight payouts) | VS Code storage on your machine | Only you |
+| What                               | Where                                  | Who can read it                      |
+| ---------------------------------- | -------------------------------------- | ------------------------------------ |
+| Bounty (test, amount, repo name)   | Nostr relays (`sattest.bountyRelays`)  | Anyone with a copy of the repository |
+| Bounty status and payout receipt   | Nostr relays                           | Anyone                               |
+| Claim (who claimed)                | Nostr relays                           | Anyone with the repository id        |
+| Claimant's payout address          | Nostr relays, encrypted                | Only the bounty creator              |
+| Your wallet connection (NWC)       | VS Code secret storage on your machine | Only you                             |
+| Payout journal (in-flight payouts) | VS Code storage on your machine        | Only you                             |
 
 Nothing is sent to a relay when you open a repository until you agree: the first time, Sattest asks
 whether to look up bounties for that repository (relays see the repository's anonymous id and your
@@ -138,10 +139,10 @@ Sattest re-broadcasts your own events, and retries any it couldn't publish, each
 
 ### Settings
 
-| Setting | Purpose |
-| --- | --- |
-| `sattest.bountyRelays` | Relays bounties and claims are published to and read from |
-| `sattest.nostrRelays` | Relays used to talk to your NIP-46 signer |
+| Setting                   | Purpose                                                             |
+| ------------------------- | ------------------------------------------------------------------- |
+| `sattest.bountyRelays`    | Relays bounties and claims are published to and read from           |
+| `sattest.nostrRelays`     | Relays used to talk to your NIP-46 signer                           |
 | `sattest.trustedCreators` | Creators (hex or `npub`) whose bounties win when a test has several |
 
 All three are machine-scoped, so a repository's `.vscode/settings.json` can't change them.
@@ -150,28 +151,28 @@ All three are machine-scoped, so a repository's `.vscode/settings.json` can't ch
 
 When a payout fails, Sattest says whether money could have moved. A **"Payout failed: … Nothing was sent"** message means your wallet refused the payment, the claim is still open, and you can approve again once the cause is fixed. The wallet's own words are quoted in the message.
 
-| Your wallet said | What it usually means |
-| --- | --- |
-| *Wallet not found* / *user not found* | The claimant's Lightning address has no working wallet behind it. This is common when both wallets are on the same service (e.g. an address that came with a Nostr profile but was never activated). Ask the claimant to check that address can receive, or to claim again with another one. |
-| `INSUFFICIENT_BALANCE` | Your wallet needs more sats, including room for routing fees. |
-| `QUOTA_EXCEEDED` | The payout is over the budget on your wallet connection. Raise it in your wallet app. |
-| `RESTRICTED` / `UNAUTHORIZED` | The connection can't pay invoices, or was revoked. Create a new connection and reconnect it. |
-| `PAYMENT_FAILED` | Your wallet couldn't find a route to the claimant. Try again later. |
+| Your wallet said                      | What it usually means                                                                                                                                                                                                                                                                        |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| _Wallet not found_ / _user not found_ | The claimant's Lightning address has no working wallet behind it. This is common when both wallets are on the same service (e.g. an address that came with a Nostr profile but was never activated). Ask the claimant to check that address can receive, or to claim again with another one. |
+| `INSUFFICIENT_BALANCE`                | Your wallet needs more sats, including room for routing fees.                                                                                                                                                                                                                                |
+| `QUOTA_EXCEEDED`                      | The payout is over the budget on your wallet connection. Raise it in your wallet app.                                                                                                                                                                                                        |
+| `RESTRICTED` / `UNAUTHORIZED`         | The connection can't pay invoices, or was revoked. Create a new connection and reconnect it.                                                                                                                                                                                                 |
+| `PAYMENT_FAILED`                      | Your wallet couldn't find a route to the claimant. Try again later.                                                                                                                                                                                                                          |
 
 **"Couldn't confirm this payout"** is different: your wallet may already have paid, so the claim is held rather than retried. Click the **Payout Processing** lens to have Sattest ask your wallet what happened.
 
 ## Commands
 
-| Command                     | Description                                       |
-| --------------------------- | ------------------------------------------------- |
-| `sattest.addBounty`         | Add bounty to selected test                       |
-| `sattest.claimBounty`       | Claim bounty with LNURL / Lightning address       |
-| `sattest.approveClaim`      | Approve a pending claim (creator only)            |
-| `sattest.removeBounty`      | Remove bounty from test (creator only)            |
-| `sattest.connectWallet`     | Connect a Lightning wallet via NWC                |
-| `sattest.disconnectWallet`  | Disconnect your Lightning wallet                  |
-| `sattest.connectNostr`      | Connect your Nostr identity                       |
-| `sattest.addClaimTrailer`   | Tag your latest commit with your claim            |
+| Command                    | Description                                 |
+| -------------------------- | ------------------------------------------- |
+| `sattest.addBounty`        | Add bounty to selected test                 |
+| `sattest.claimBounty`      | Claim bounty with LNURL / Lightning address |
+| `sattest.approveClaim`     | Approve a pending claim (creator only)      |
+| `sattest.removeBounty`     | Remove bounty from test (creator only)      |
+| `sattest.connectWallet`    | Connect a Lightning wallet via NWC          |
+| `sattest.disconnectWallet` | Disconnect your Lightning wallet            |
+| `sattest.connectNostr`     | Connect your Nostr identity                 |
+| `sattest.addClaimTrailer`  | Tag your latest commit with your claim      |
 
 ## Development
 

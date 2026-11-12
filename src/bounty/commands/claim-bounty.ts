@@ -43,7 +43,7 @@ export const claimBountyCommand = (
 
     const lnurl = await promptForLnurl(
       `Claim ${bounty.amountSats} sats bounty`,
-      'Paste your LNURL or Lightning address — it\'s encrypted so only the bounty creator can read it',
+      "Paste your LNURL or Lightning address — it's encrypted so only the bounty creator can read it",
       { amountSats: bounty.amountSats }
     );
     if (!lnurl) {
@@ -120,7 +120,10 @@ export const claimBountyCommand = (
 
     try {
       const newClaim = await vscode.window.withProgress(
-        { location: vscode.ProgressLocation.Notification, title: 'Sattest: submitting your claim…' },
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: 'Sattest: submitting your claim…',
+        },
         () => claimBounty(bounty, lnurl, { claimantPubkey, publicConsent })
       );
       if (newClaim.status === claimStatusPending) {

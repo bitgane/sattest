@@ -10,9 +10,7 @@ export const connectWalletCommand = (
   vscode.commands.registerCommand('sattest.connectWallet', async () => {
     const userNostrPubkey = await getNostrUserPubkey();
     if (!userNostrPubkey) {
-      showError(
-        'Run "Sattest Nostr: Connect Nostr" first, then link your wallet.'
-      );
+      showError('Run "Sattest Nostr: Connect Nostr" first, then link your wallet.');
       return;
     }
     const uri = await vscode.window.showInputBox({
@@ -59,9 +57,7 @@ export const connectWalletCommand = (
         prompt: 'Sats (display only — enforced by your wallet)',
         placeHolder: 'e.g. 100000',
         validateInput: (v) =>
-          /^\d+$/.test(v.trim()) && Number(v.trim()) > 0
-            ? null
-            : 'Enter a positive whole number',
+          /^\d+$/.test(v.trim()) && Number(v.trim()) > 0 ? null : 'Enter a positive whole number',
       });
       if (satsInput === undefined) {
         return; // dismissed → cancel the whole connect, nothing saved
@@ -72,8 +68,6 @@ export const connectWalletCommand = (
     const result = await setNwcUri(uri.trim(), budgetSats, windowChoice.value);
 
     if (result === 'ok') {
-      showInfo(
-        '✅ Lightning wallet connected. Payouts you approve will be sent from this wallet.'
-      );
+      showInfo('✅ Lightning wallet connected. Payouts you approve will be sent from this wallet.');
     }
   });

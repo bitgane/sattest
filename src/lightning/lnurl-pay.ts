@@ -201,7 +201,10 @@ export async function fetchLnurlPayRequest(
 ): Promise<LnurlPayRequest> {
   const data = (await getJson(resolveLnurlEndpoint(lnurl), opts)) as LnurlPayRequest;
   if (data?.status === 'ERROR') {
-    console.warn('[lnurl] payRequest error:', JSON.stringify(String(data.reason ?? '').slice(0, 200)));
+    console.warn(
+      '[lnurl] payRequest error:',
+      JSON.stringify(String(data.reason ?? '').slice(0, 200))
+    );
     throw new Error('the Lightning address server reported an error');
   }
   if (data?.tag !== 'payRequest' || !data.callback) {
@@ -260,7 +263,10 @@ export async function fetchInvoiceFromPayRequest(
     reason?: string;
   };
   if (data?.status === 'ERROR') {
-    console.warn('[lnurl] callback error:', JSON.stringify(String(data.reason ?? '').slice(0, 200)));
+    console.warn(
+      '[lnurl] callback error:',
+      JSON.stringify(String(data.reason ?? '').slice(0, 200))
+    );
     throw new Error('the Lightning address server refused to create an invoice');
   }
   if (!data?.pr || typeof data.pr !== 'string') {

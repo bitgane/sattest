@@ -249,8 +249,9 @@ describe('getRepoSlug', () => {
 
   /** Make the mocked `git remote get-url origin` print `stdout`, or fail with `error`. */
   function gitAnswers(result: { stdout?: string; error?: Error }) {
-    execFile.mockImplementation((_cmd: string, _args: string[], _opts: object, callback: Function) =>
-      callback(result.error ?? null, result.stdout ?? '', '')
+    execFile.mockImplementation(
+      (_cmd: string, _args: string[], _opts: object, callback: Function) =>
+        callback(result.error ?? null, result.stdout ?? '', '')
     );
   }
 
@@ -258,7 +259,14 @@ describe('getRepoSlug', () => {
     jest.resetModules();
     jest.doMock('child_process', () => ({ execFile: jest.fn() }));
     jest.doMock('./test-controller', () => ({
-      myTestController: { items: { forEach: jest.fn(), get size() { return 0; } } },
+      myTestController: {
+        items: {
+          forEach: jest.fn(),
+          get size() {
+            return 0;
+          },
+        },
+      },
     }));
     getRepoSlug = require('./test-item.util.js').getRepoSlug;
     execFile = require('child_process').execFile;
@@ -314,14 +322,14 @@ describe('getRepoSlug', () => {
   });
 
   it('returns undefined when there is no workspace root', async () => {
-    const originalFolders = (require('vscode') as typeof import('vscode')).workspace.workspaceFolders;
-    ((require('vscode') as any).workspace).workspaceFolders = undefined;
+    const originalFolders = (require('vscode') as typeof import('vscode')).workspace
+      .workspaceFolders;
+    (require('vscode') as any).workspace.workspaceFolders = undefined;
     try {
       await expect(getRepoSlug()).resolves.toBeUndefined();
       expect(execFile).not.toHaveBeenCalled();
     } finally {
-      ((require('vscode') as any).workspace).workspaceFolders = originalFolders;
+      (require('vscode') as any).workspace.workspaceFolders = originalFolders;
     }
   });
 });
-

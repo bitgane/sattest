@@ -45,6 +45,10 @@ export function decodeInvoice(bolt11: string): DecodedInvoice {
  * True when the invoice can still be paid, with a safety margin so a payment
  * isn't started moments before it would be rejected.
  */
-export function invoiceIsLive(invoice: DecodedInvoice, nowSeconds = Date.now() / 1000, marginSeconds = 60): boolean {
+export function invoiceIsLive(
+  invoice: DecodedInvoice,
+  nowSeconds = Date.now() / 1000,
+  marginSeconds = 60
+): boolean {
   return invoice.timestamp + invoice.expirySeconds - marginSeconds > nowSeconds;
 }

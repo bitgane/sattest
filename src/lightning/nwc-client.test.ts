@@ -195,7 +195,7 @@ describe('NwcClient against a wallet service', () => {
 });
 
 describe('describeWalletRefusal', () => {
-  it('tidies the wallet\'s trailing punctuation', () => {
+  it("tidies the wallet's trailing punctuation", () => {
     const err = new NwcWalletError('OTHER', 'Payment failed: Wallet not found: ');
     expect(err.walletMessage).toBe('Payment failed: Wallet not found');
     expect(err.message).toBe('OTHER: Payment failed: Wallet not found');
@@ -221,7 +221,7 @@ describe('describeWalletRefusal', () => {
     expect(text).not.toContain('same service');
   });
 
-  it('keeps balance and budget problems about the creator\'s wallet', () => {
+  it("keeps balance and budget problems about the creator's wallet", () => {
     const text = describeWalletRefusal('INSUFFICIENT_BALANCE', 'no funds', {
       claimantAddress: 'bob@primal.net',
       walletDomain: 'primal.net',
@@ -232,7 +232,14 @@ describe('describeWalletRefusal', () => {
   });
 
   it('describes every NIP-47 code it knows', () => {
-    for (const code of ['RATE_LIMITED', 'RESTRICTED', 'UNAUTHORIZED', 'PAYMENT_FAILED', 'NOT_IMPLEMENTED', 'INTERNAL']) {
+    for (const code of [
+      'RATE_LIMITED',
+      'RESTRICTED',
+      'UNAUTHORIZED',
+      'PAYMENT_FAILED',
+      'NOT_IMPLEMENTED',
+      'INTERNAL',
+    ]) {
       expect(describeWalletRefusal(code, '')).not.toBe('Your wallet refused the payment.');
     }
   });

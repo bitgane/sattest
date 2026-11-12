@@ -97,7 +97,9 @@ export class SignerRelaysUnreachableError extends Error {
  */
 export class NostrIdentityMissingError extends Error {
   constructor() {
-    super('Nostr authentication required. Run "Sattest Nostr: Connect Nostr" from the Command Palette first.');
+    super(
+      'Nostr authentication required. Run "Sattest Nostr: Connect Nostr" from the Command Palette first.'
+    );
     this.name = 'NostrIdentityMissingError';
   }
 }

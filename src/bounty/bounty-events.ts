@@ -327,7 +327,12 @@ export function mineClaimPow(
   for (let nonce = 0; ; nonce++) {
     nonceTag[1] = String(nonce);
     if (getPow(getEventHash(unsigned)) >= difficulty) {
-      return { kind: template.kind, created_at: template.created_at, tags, content: template.content };
+      return {
+        kind: template.kind,
+        created_at: template.created_at,
+        tags,
+        content: template.content,
+      };
     }
   }
 }
@@ -437,15 +442,10 @@ function claimStatusFor(bounty: ParsedBounty, claim: ParsedClaim): ClaimStatus {
  */
 export function toBountyInfo(bounty: ParsedBounty, claims: ParsedClaim[]): BountyInfo {
   const closedAt =
-    bounty.status === 'paid' || bounty.status === 'cancelled'
-      ? bounty.event.created_at
-      : Infinity;
+    bounty.status === 'paid' || bounty.status === 'cancelled' ? bounty.event.created_at : Infinity;
   const relevant = claims
     .filter((c) => c.bountyCoordinate === bounty.coordinate && c.status === 'pending')
-    .filter(
-      (c) =>
-        c.event.created_at <= closedAt || c.claimant === bounty.payout?.claimantPubkey
-    )
+    .filter((c) => c.event.created_at <= closedAt || c.claimant === bounty.payout?.claimantPubkey)
     .sort((x, y) => y.event.created_at - x.event.created_at);
 
   return {

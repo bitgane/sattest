@@ -76,7 +76,9 @@ describe('setNwcUri', () => {
     });
     expect(result).toBe('failed');
     expect(await getNwcUri()).toBeUndefined();
-    expect((vscode.window.showErrorMessage as jest.Mock).mock.calls[0][0]).toMatch(/lookup_invoice/);
+    expect((vscode.window.showErrorMessage as jest.Mock).mock.calls[0][0]).toMatch(
+      /lookup_invoice/
+    );
   });
 
   it('still saves when the wallet info can not be read right now', async () => {

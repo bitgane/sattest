@@ -428,7 +428,11 @@ describe('addBountyCommand', () => {
       .mockReset()
       .mockResolvedValueOnce({ value: 'existing' }) // wallet picker
       .mockResolvedValueOnce({ announce: false }); // visibility picker
-    (createBountyApi as jest.Mock).mockResolvedValue({ id: 'b', testId: 'vis-1', amountSats: 2100 });
+    (createBountyApi as jest.Mock).mockResolvedValue({
+      id: 'b',
+      testId: 'vis-1',
+      amountSats: 2100,
+    });
 
     addBountyCommand(bounties, mockEmitter as any, createMockContext());
     await capturedHandler!(createMockTestItem({ id: 'vis-1' }));
@@ -715,10 +719,7 @@ describe('removeBountyCommand', () => {
     // Without the pending-claim warning, this removal would drop the claimant
     // behind a generic "Remove N sats bounty?" confirm.
     const bounties = new Map<string, BountyInfo>();
-    bounties.set(
-      'test-id',
-      paidBounty({ claims: [{ status: 'pending' } as ClaimInfo] })
-    );
+    bounties.set('test-id', paidBounty({ claims: [{ status: 'pending' } as ClaimInfo] }));
     const mockEmitter = { fire: jest.fn() } as any;
     const mockContext = createMockContext();
 
@@ -745,10 +746,7 @@ describe('removeBountyCommand', () => {
 
   it('NWC bounty with pending claim: dismissing the warning keeps the bounty', async () => {
     const bounties = new Map<string, BountyInfo>();
-    bounties.set(
-      'test-id',
-      paidBounty({ claims: [{ status: 'pending' } as ClaimInfo] })
-    );
+    bounties.set('test-id', paidBounty({ claims: [{ status: 'pending' } as ClaimInfo] }));
     const mockEmitter = { fire: jest.fn() } as any;
     const mockContext = createMockContext();
 
@@ -764,10 +762,7 @@ describe('removeBountyCommand', () => {
 
   it('bounty with a payout in flight: refuses to remove it', async () => {
     const bounties = new Map<string, BountyInfo>();
-    bounties.set(
-      'test-id',
-      paidBounty({ claims: [{ status: 'approving' } as ClaimInfo] })
-    );
+    bounties.set('test-id', paidBounty({ claims: [{ status: 'approving' } as ClaimInfo] }));
     const mockEmitter = { fire: jest.fn() } as any;
     const mockContext = createMockContext();
 
@@ -957,11 +952,10 @@ describe('claimBountyCommand', () => {
       claimBountyCommand(bounties, { fire: jest.fn() } as any);
       await capturedHandler!(createMockTestItem({ id: 'test-id' }));
 
-      expect(claimBountyWithLnAddress).toHaveBeenCalledWith(
-        expect.anything(),
-        'alice@primal.net',
-        { claimantPubkey: 'claimant-pubkey', publicConsent: true }
-      );
+      expect(claimBountyWithLnAddress).toHaveBeenCalledWith(expect.anything(), 'alice@primal.net', {
+        claimantPubkey: 'claimant-pubkey',
+        publicConsent: true,
+      });
     });
 
     it('cancels the claim (nothing sent) when the announcement picker is dismissed', async () => {
@@ -983,7 +977,9 @@ describe('claimBountyCommand', () => {
     const bounties = new Map<string, BountyInfo>([
       [
         'test-id',
-        openBounty({ claims: [{ claimantPubkey: 'claimant-pubkey', status: 'pending' } as ClaimInfo] }),
+        openBounty({
+          claims: [{ claimantPubkey: 'claimant-pubkey', status: 'pending' } as ClaimInfo],
+        }),
       ],
     ]);
     (vscode.window.showInformationMessage as jest.Mock).mockResolvedValueOnce(undefined);
@@ -1160,7 +1156,11 @@ describe('approveClaimCommand', () => {
       })
     );
 
-    expect(approveClaimApi).toHaveBeenCalledWith(expect.objectContaining({ id: 'bounty-uuid' }), expect.objectContaining({ id: MOCK_CLAIM_ID, claimantPubkey: MOCK_CLAIMANT_PUBKEY }), 10000);
+    expect(approveClaimApi).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'bounty-uuid' }),
+      expect.objectContaining({ id: MOCK_CLAIM_ID, claimantPubkey: MOCK_CLAIMANT_PUBKEY }),
+      10000
+    );
   });
 
   it('a double-click runs one approval, not two queued confirmations', async () => {
@@ -1253,7 +1253,11 @@ describe('approveClaimCommand', () => {
     approveClaimCommand(bounties, mockEmitter);
     await capturedHandler!(createMockTestItem({ id: 'test-id' }));
 
-    expect(approveClaimApi).toHaveBeenCalledWith(expect.objectContaining({ id: 'bounty-uuid' }), expect.objectContaining({ id: MOCK_CLAIM_ID, claimantPubkey: MOCK_CLAIMANT_PUBKEY }), 10000);
+    expect(approveClaimApi).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'bounty-uuid' }),
+      expect.objectContaining({ id: MOCK_CLAIM_ID, claimantPubkey: MOCK_CLAIMANT_PUBKEY }),
+      10000
+    );
     expect(bounties.get('test-id')!.claims[0].status).toBe('approved');
     expect(mockEmitter.fire).toHaveBeenCalled();
     expect(vscode.window.showInformationMessage).toHaveBeenCalledWith(
@@ -1347,7 +1351,11 @@ describe('approveClaimCommand', () => {
       await capturedHandler!(createMockTestItem({ id: 'test-id' }));
 
       expect(vscode.window.showQuickPick).toHaveBeenCalled();
-      expect(approveClaimApi).toHaveBeenCalledWith(expect.objectContaining({ id: 'bounty-uuid' }), expect.objectContaining({ id: MOCK_CLAIM_ID, claimantPubkey: MOCK_CLAIMANT_PUBKEY }), 10000);
+      expect(approveClaimApi).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'bounty-uuid' }),
+        expect.objectContaining({ id: MOCK_CLAIM_ID, claimantPubkey: MOCK_CLAIMANT_PUBKEY }),
+        10000
+      );
     });
 
     it('offers every claimant by pubkey, without decrypting every payout address', async () => {
@@ -1377,7 +1385,7 @@ describe('approveClaimCommand', () => {
       expect(vscode.window.showWarningMessage).not.toHaveBeenCalled();
     });
 
-    it('ranks the claim with commits in the creator\'s branch above the unbacked one', async () => {
+    it("ranks the claim with commits in the creator's branch above the unbacked one", async () => {
       // The attacker's claim is newest, so the old code paid it. Now the claim
       // whose commits the creator can actually see sorts first — a default
       // highlight, not a gate.
@@ -1389,7 +1397,12 @@ describe('approveClaimCommand', () => {
               evidence: 'in-history',
               currentBranch: 'feature/checkout',
               commits: [
-                { sha: 'abc12345', subject: 'fix refund path', refs: ['feature/checkout'], inHistory: true },
+                {
+                  sha: 'abc12345',
+                  subject: 'fix refund path',
+                  refs: ['feature/checkout'],
+                  inHistory: true,
+                },
               ],
             }
           : { evidence: 'absent', commits: [] }
@@ -1470,11 +1483,17 @@ describe('approveClaimCommand', () => {
 
       // Not asked to pick again, and the payout stays bound to that pick.
       expect(vscode.window.showQuickPick).toHaveBeenCalledTimes(1);
-      expect(approveClaimApi).toHaveBeenCalledWith(expect.objectContaining({ id: 'bounty-uuid' }), expect.objectContaining({ id: MOCK_CLAIM_ID, claimantPubkey: MOCK_CLAIMANT_PUBKEY }), 10000);
+      expect(approveClaimApi).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'bounty-uuid' }),
+        expect.objectContaining({ id: MOCK_CLAIM_ID, claimantPubkey: MOCK_CLAIMANT_PUBKEY }),
+        10000
+      );
     });
 
     it('does not pay when the store reports the claimant changed', async () => {
-      (vscode.window.showQuickPick as jest.Mock).mockImplementation(async (items: any[]) => items[1]);
+      (vscode.window.showQuickPick as jest.Mock).mockImplementation(
+        async (items: any[]) => items[1]
+      );
       (approveClaimApi as jest.Mock).mockResolvedValue('claimant-changed');
       const bounties = bountyWithPendingClaim();
 
@@ -1558,7 +1577,9 @@ describe('approveClaimCommand', () => {
     // Hold the first approve open so the second click lands while it's in flight.
     let resolveApprove!: (v: unknown) => void;
     (approveClaimApi as jest.Mock).mockReturnValue(
-      new Promise((r) => { resolveApprove = r; })
+      new Promise((r) => {
+        resolveApprove = r;
+      })
     );
 
     approveClaimCommand(bounties, mockEmitter);
@@ -1619,7 +1640,11 @@ describe('approveClaimCommand', () => {
     expect(message).toContain('the claimant');
     expect(`${message} ${options?.detail ?? ''}`).not.toContain('@');
     // Approval still binds to the reviewed claim id and goes through.
-    expect(approveClaimApi).toHaveBeenCalledWith(expect.objectContaining({ id: 'bounty-uuid' }), expect.objectContaining({ id: MOCK_CLAIM_ID, claimantPubkey: MOCK_CLAIMANT_PUBKEY }), 10000);
+    expect(approveClaimApi).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'bounty-uuid' }),
+      expect.objectContaining({ id: MOCK_CLAIM_ID, claimantPubkey: MOCK_CLAIMANT_PUBKEY }),
+      10000
+    );
     expect(bounties.get('test-id')!.claims[0].status).toBe('approved');
   });
 
@@ -1705,7 +1730,10 @@ describe('approveClaimCommand', () => {
     (vscode.window.showWarningMessage as jest.Mock)
       .mockResolvedValueOnce('Connect Wallet')
       .mockResolvedValueOnce('Yes, Approve Payout');
-    (approveClaimApi as jest.Mock).mockResolvedValue({ id: 'bounty-uuid', claims: [{ status: 'approved' }] });
+    (approveClaimApi as jest.Mock).mockResolvedValue({
+      id: 'bounty-uuid',
+      claims: [{ status: 'approved' }],
+    });
 
     approveClaimCommand(bounties, mockEmitter);
     await capturedHandler!(createMockTestItem({ id: 'test-id' }));
@@ -1714,7 +1742,11 @@ describe('approveClaimCommand', () => {
     expect(warnCalls[0][0]).toMatch(/isn't connected/);
     expect(warnCalls[1][1]).toEqual(expect.objectContaining({ modal: true }));
     expect(vscode.commands.executeCommand).toHaveBeenCalledWith('sattest.connectWallet');
-    expect(approveClaimApi).toHaveBeenCalledWith(expect.objectContaining({ id: 'bounty-uuid' }), expect.objectContaining({ id: MOCK_CLAIM_ID, claimantPubkey: MOCK_CLAIMANT_PUBKEY }), 10000);
+    expect(approveClaimApi).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'bounty-uuid' }),
+      expect.objectContaining({ id: MOCK_CLAIM_ID, claimantPubkey: MOCK_CLAIMANT_PUBKEY }),
+      10000
+    );
     expect(vscode.window.showInformationMessage).toHaveBeenCalledWith(
       'Claim approved – payout sent from your wallet!'
     );
@@ -1825,7 +1857,11 @@ describe('approveClaimCommand', () => {
     expect(warn.mock.calls[1][1]).toEqual(expect.objectContaining({ modal: true }));
     expect(info.mock.invocationCallOrder[0]).toBeLessThan(warn.mock.invocationCallOrder[1]);
     // Same claim and claimant; nothing refetched or re-checked in between.
-    expect(approveClaimApi).toHaveBeenCalledWith(expect.objectContaining({ id: 'bounty-uuid' }), expect.objectContaining({ id: MOCK_CLAIM_ID, claimantPubkey: MOCK_CLAIMANT_PUBKEY }), 10000);
+    expect(approveClaimApi).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'bounty-uuid' }),
+      expect.objectContaining({ id: MOCK_CLAIM_ID, claimantPubkey: MOCK_CLAIMANT_PUBKEY }),
+      10000
+    );
     expect(getPendingClaimsApi).toHaveBeenCalledTimes(1);
     const { verifyClaimTrailer } = require('../git/claim-trailer');
     expect(verifyClaimTrailer).toHaveBeenCalledTimes(1);

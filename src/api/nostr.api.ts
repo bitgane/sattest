@@ -238,7 +238,9 @@ export async function connectNostr(
   const currentPubkey = await getNostrUserPubkey();
   const identityDisplay = currentPubkey
     ? currentHandle
-      ? currentHandle.startsWith('@') ? currentHandle : `@${currentHandle}`
+      ? currentHandle.startsWith('@')
+        ? currentHandle
+        : `@${currentHandle}`
       : `${currentPubkey.slice(0, 8)}…${currentPubkey.slice(-4)}`
     : undefined;
 

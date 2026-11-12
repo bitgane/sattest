@@ -108,7 +108,10 @@ export function waitForSignerHandshake(
                     'Update your signer — NIP-46 requires echoing the secret.'
                 );
               } else if (response.error) {
-                console.warn('[Nostr Connect] Signer reported error during connect:', response.error);
+                console.warn(
+                  '[Nostr Connect] Signer reported error during connect:',
+                  response.error
+                );
               } else {
                 console.warn(
                   '[Nostr Connect] Ignoring connect response with unexpected result:',
@@ -120,7 +123,9 @@ export function waitForSignerHandshake(
             }
           },
           onclose: () =>
-            finish(() => reject(new Error('Relay subscription closed before the signer responded'))),
+            finish(() =>
+              reject(new Error('Relay subscription closed before the signer responded'))
+            ),
         }
       );
     } catch (err) {
@@ -131,7 +136,6 @@ export function waitForSignerHandshake(
     }
   });
 }
-
 
 /**
  * How long a kind-0 profile lookup waits for relays to answer.

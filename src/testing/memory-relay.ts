@@ -174,7 +174,10 @@ export class FakeWallet {
   /** Resolves invoice → payment hash; tests plug in the bolt11 decoder. */
   hashOf: (bolt11: string) => string = () => '';
 
-  constructor(private readonly pool: MemoryPool, encryption: 'nip44_v2' | 'nip04' = 'nip44_v2') {
+  constructor(
+    private readonly pool: MemoryPool,
+    encryption: 'nip44_v2' | 'nip04' = 'nip44_v2'
+  ) {
     pool.store(
       finalizeEvent(
         {
@@ -186,9 +189,13 @@ export class FakeWallet {
         this.secret
       )
     );
-    this.sub = pool.subscribe([], { kinds: [NWC_REQUEST_KIND], '#p': [this.pubkey] }, {
-      onevent: (e) => this.handle(e),
-    });
+    this.sub = pool.subscribe(
+      [],
+      { kinds: [NWC_REQUEST_KIND], '#p': [this.pubkey] },
+      {
+        onevent: (e) => this.handle(e),
+      }
+    );
   }
 
   get uri(): string {
@@ -222,7 +229,10 @@ export class FakeWallet {
       const hash = (params.payment_hash as string) ?? this.hashOf(params.invoice as string);
       const state = this.payments.get(hash);
       if (!state) {
-        this.respond(request, { result_type: method, error: { code: 'NOT_FOUND', message: 'unknown' } });
+        this.respond(request, {
+          result_type: method,
+          error: { code: 'NOT_FOUND', message: 'unknown' },
+        });
       } else {
         this.respond(request, {
           result_type: method,
@@ -232,7 +242,10 @@ export class FakeWallet {
       return;
     }
     if (method !== 'pay_invoice') {
-      this.respond(request, { result_type: method, error: { code: 'NOT_IMPLEMENTED', message: '' } });
+      this.respond(request, {
+        result_type: method,
+        error: { code: 'NOT_IMPLEMENTED', message: '' },
+      });
       return;
     }
 
@@ -240,12 +253,18 @@ export class FakeWallet {
     switch (this.behavior) {
       case 'decline':
         this.payments.set(hash, 'failed');
-        this.respond(request, { result_type: method, error: { code: 'INSUFFICIENT_BALANCE', message: 'no funds' } });
+        this.respond(request, {
+          result_type: method,
+          error: { code: 'INSUFFICIENT_BALANCE', message: 'no funds' },
+        });
         return;
       case 'decline-not-found':
         // What a custodial service says when the invoice belongs to one of
         // its own accounts that has no wallet behind it.
-        this.respond(request, { result_type: method, error: { code: 'OTHER', message: 'Payment failed: Wallet not found: ' } });
+        this.respond(request, {
+          result_type: method,
+          error: { code: 'OTHER', message: 'Payment failed: Wallet not found: ' },
+        });
         return;
       case 'silent':
         return;
@@ -259,11 +278,17 @@ export class FakeWallet {
       case 'pay':
         if (this.payments.get(hash) === 'settled') {
           // A real node refuses to pay the same hash twice.
-          this.respond(request, { result_type: method, error: { code: 'PAYMENT_FAILED', message: 'already paid' } });
+          this.respond(request, {
+            result_type: method,
+            error: { code: 'PAYMENT_FAILED', message: 'already paid' },
+          });
           return;
         }
         this.payments.set(hash, 'settled');
-        this.respond(request, { result_type: method, result: { preimage: this.preimages.get(hash), fees_paid: 1000 } });
+        this.respond(request, {
+          result_type: method,
+          result: { preimage: this.preimages.get(hash), fees_paid: 1000 },
+        });
         return;
     }
   }

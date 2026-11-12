@@ -31,9 +31,7 @@ function isAbsolutePathLike(value: string): boolean {
  * the bounty is paid, an approving one means a payout is in flight and nothing
  * else may be offered, and only then does a pending claim decide the lens.
  */
-export function aggregateClaimStatus(
-  claims: ClaimInfo[] | undefined
-): ClaimStatus | undefined {
+export function aggregateClaimStatus(claims: ClaimInfo[] | undefined): ClaimStatus | undefined {
   if (!claims || claims.length === 0) {
     return undefined;
   }
@@ -168,7 +166,12 @@ export class BountyCodeLensProvider implements vscode.CodeLensProvider, vscode.D
       // Claims are free to file, so someone else's pending claim must not
       // hide "Claimable" from everyone else: anyone may claim an open bounty,
       // and the creator chooses whom to pay.
-      if (claimStatus === claimStatusPending && !isCreator && !hasOwnClaim && bounty.status === 'open') {
+      if (
+        claimStatus === claimStatusPending &&
+        !isCreator &&
+        !hasOwnClaim &&
+        bounty.status === 'open'
+      ) {
         claimStatus = undefined;
       }
       if (claimStatus === claimStatusPending) {

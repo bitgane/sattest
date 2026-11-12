@@ -324,7 +324,11 @@ function releasePending(): ApproveOutcome {
  * failed publish is retried instead of leaving a public `approving` status
  * this machine no longer has a record of. Returns whether it completed.
  */
-async function release(deps: PayoutDeps, bounty: BountyInfo, entry: JournalEntry): Promise<boolean> {
+async function release(
+  deps: PayoutDeps,
+  bounty: BountyInfo,
+  entry: JournalEntry
+): Promise<boolean> {
   if (bounty.status !== 'approving') {
     await deps.journal.remove(entry.bountyCoordinate);
     return true;
@@ -370,7 +374,10 @@ export async function approveAndPay(
   // 2. Settle any earlier attempt before doing anything new.
   const entry = deps.journal.get(fresh.coordinate);
   if (fresh.status === 'approving' || entry) {
-    if (!entry || (fresh.status === 'approving' && fresh.payout?.paymentHash !== entry.paymentHash)) {
+    if (
+      !entry ||
+      (fresh.status === 'approving' && fresh.payout?.paymentHash !== entry.paymentHash)
+    ) {
       // Another device started this payout; this machine has no record of the
       // attempt, so it can't ask any wallet about it.
       return {
@@ -498,7 +505,7 @@ export async function approveAndPay(
       return {
         kind: 'error',
         message:
-          'Couldn\'t record the payout on any Nostr relay, so nothing was paid. ' +
+          "Couldn't record the payout on any Nostr relay, so nothing was paid. " +
           `Check your connection and try again. (${err instanceof Error ? err.message : String(err)})`,
       };
     }

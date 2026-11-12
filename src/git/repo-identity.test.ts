@@ -41,7 +41,11 @@ function mockGit(answers: GitAnswers) {
       const key = args.join(' ');
       const answer = answers[key];
       if (answer instanceof GitFailure) {
-        cb(Object.assign(new Error('Command failed'), { killed: answer.killed }), '', answer.stderr);
+        cb(
+          Object.assign(new Error('Command failed'), { killed: answer.killed }),
+          '',
+          answer.stderr
+        );
       } else if (answer instanceof Error) {
         cb(answer, '', '');
       } else if (answer === undefined) {
@@ -125,7 +129,7 @@ describe('getRepoIdentity', () => {
     expect(await getRepoIdentity()).toEqual({ ok: false, reason: 'no-commits' });
   });
 
-  it('reports any other git failure as a git error, with git\'s own message', async () => {
+  it("reports any other git failure as a git error, with git's own message", async () => {
     // HEAD exists, but reading the history fails — this used to be reported as
     // "no commits yet", which sent users chasing the wrong problem.
     mockGit({

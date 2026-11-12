@@ -81,7 +81,9 @@ export function parseNwcUri(uri: string): NwcConnection {
   const relays = parsed.searchParams
     .getAll('relay')
     .map((r) => r.trim())
-    .filter((r) => /^wss:\/\//i.test(r) || /^ws:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(r));
+    .filter(
+      (r) => /^wss:\/\//i.test(r) || /^ws:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(r)
+    );
   if (relays.length === 0) {
     throw new Error('NWC URI is missing a wss:// relay parameter');
   }
@@ -129,7 +131,9 @@ export class NwcPublishError extends Error {
 /** The request went out but no reply arrived in time. */
 export class NwcReplyTimeoutError extends Error {
   constructor(method: string, timeoutMs: number) {
-    super(`Your wallet didn't answer the ${method} request within ${Math.round(timeoutMs / 1000)}s`);
+    super(
+      `Your wallet didn't answer the ${method} request within ${Math.round(timeoutMs / 1000)}s`
+    );
     this.name = 'NwcReplyTimeoutError';
   }
 }
@@ -176,15 +180,14 @@ export function sameService(a: string | undefined, b: string | undefined): boole
 }
 
 const REFUSAL_TEXT: Record<string, string> = {
-  INSUFFICIENT_BALANCE:
-    "Your wallet doesn't have enough sats for this payout (plus routing fees).",
+  INSUFFICIENT_BALANCE: "Your wallet doesn't have enough sats for this payout (plus routing fees).",
   QUOTA_EXCEEDED:
     'This payout is over the budget set on your wallet connection. Raise the budget in your wallet app.',
   RATE_LIMITED: 'Your wallet is rate-limiting this connection. Wait a moment and try again.',
   RESTRICTED:
     "This wallet connection isn't allowed to pay invoices. Check its permissions in your wallet app.",
   UNAUTHORIZED:
-    "Your wallet no longer accepts this connection. Reconnect it (Connect Lightning Wallet) or create a new one in your wallet app.",
+    'Your wallet no longer accepts this connection. Reconnect it (Connect Lightning Wallet) or create a new one in your wallet app.',
   PAYMENT_FAILED: "Your wallet couldn't route the payment to the claimant.",
   NOT_IMPLEMENTED: "Your wallet doesn't support paying invoices over this connection.",
   INTERNAL: 'Your wallet hit an internal error while paying.',
@@ -214,7 +217,12 @@ export function describeWalletRefusal(
   const notFound = /not found|no such (user|wallet|account)|unknown (user|wallet|account)/i.test(
     walletMessage
   );
-  if (notFound || (code !== 'INSUFFICIENT_BALANCE' && code !== 'QUOTA_EXCEEDED' && sameService(claimantDomain, ctx.walletDomain))) {
+  if (
+    notFound ||
+    (code !== 'INSUFFICIENT_BALANCE' &&
+      code !== 'QUOTA_EXCEEDED' &&
+      sameService(claimantDomain, ctx.walletDomain))
+  ) {
     const where = sameService(claimantDomain, ctx.walletDomain)
       ? ` is on the same service as your wallet (${claimantDomain}) and`
       : '';
@@ -330,7 +338,10 @@ export class NwcClient {
   private async encrypt(plaintext: string): Promise<string> {
     const { encryption } = await this.getInfo();
     return encryption === 'nip44_v2'
-      ? nip44.encrypt(plaintext, nip44.getConversationKey(this.secretBytes, this.connection.walletPubkey))
+      ? nip44.encrypt(
+          plaintext,
+          nip44.getConversationKey(this.secretBytes, this.connection.walletPubkey)
+        )
       : nip04.encrypt(this.secretBytes, this.connection.walletPubkey, plaintext);
   }
 
@@ -349,7 +360,11 @@ export class NwcClient {
    * Send one NIP-47 request and wait for its reply. Throws NwcPublishError,
    * NwcWalletError or NwcReplyTimeoutError so callers can classify the outcome.
    */
-  async request<T>(method: string, params: Record<string, unknown>, replyTimeoutMs: number): Promise<T> {
+  async request<T>(
+    method: string,
+    params: Record<string, unknown>,
+    replyTimeoutMs: number
+  ): Promise<T> {
     const info = await this.getInfo();
     const now = Math.floor(Date.now() / 1000);
     const template: EventTemplate = {
@@ -380,7 +395,11 @@ export class NwcClient {
             if (settled) {
               return;
             }
-            let body: { result_type?: string; error?: { code?: string; message?: string } | null; result?: T };
+            let body: {
+              result_type?: string;
+              error?: { code?: string; message?: string } | null;
+              result?: T;
+            };
             try {
               body = JSON.parse(this.decrypt(reply.content));
             } catch {
@@ -474,11 +493,16 @@ export class NwcClient {
       throw new NwcPayoutError('Your wallet returned no proof of payment', 'unknown');
     }
     if (!preimageMatches(result.preimage, paymentHash)) {
-      throw new NwcPayoutError('Your wallet returned a proof of payment that does not match the invoice', 'unknown');
+      throw new NwcPayoutError(
+        'Your wallet returned a proof of payment that does not match the invoice',
+        'unknown'
+      );
     }
     return {
       preimage: result.preimage.toLowerCase(),
-      feesPaidSats: Math.round((typeof result.fees_paid === 'number' ? result.fees_paid : 0) / 1000),
+      feesPaidSats: Math.round(
+        (typeof result.fees_paid === 'number' ? result.fees_paid : 0) / 1000
+      ),
     };
   }
 
@@ -534,4 +558,3 @@ export class NwcClient {
     }
   }
 }
-

@@ -141,7 +141,10 @@ describe('approveAndPay', () => {
     const result = await approveAndPay(t.deps, bountyInfo(), claimInfo());
     expect(result).toMatchObject({ kind: 'paid', preimage: 'pre-hash-1' });
     expect(t.published.map((p) => p.status)).toEqual(['approving', 'paid']);
-    expect(t.published[0].payout).toMatchObject({ claimantPubkey: CLAIMANT, paymentHash: 'hash-1' });
+    expect(t.published[0].payout).toMatchObject({
+      claimantPubkey: CLAIMANT,
+      paymentHash: 'hash-1',
+    });
     expect(t.published[1].payout).toMatchObject({ preimage: 'pre-hash-1', paymentHash: 'hash-1' });
     expect(t.journal.get(t.relay.coordinate)?.state).toBe('paid');
   });
@@ -213,7 +216,9 @@ describe('approveAndPay', () => {
     t.wallet.payResult = 'unknown';
     await approveAndPay(t.deps, bountyInfo(), claimInfo());
     t.wallet.walletPubkey = 'x'.repeat(64);
-    expect((await approveAndPay(t.deps, bountyInfo(), claimInfo())).kind).toBe('needs-confirmation');
+    expect((await approveAndPay(t.deps, bountyInfo(), claimInfo())).kind).toBe(
+      'needs-confirmation'
+    );
   });
 
   it('asks the creator when another device holds the payout', async () => {
@@ -223,7 +228,9 @@ describe('approveAndPay', () => {
       status: 'approving',
       payout: { claimantPubkey: CLAIMANT, paymentHash: 'other-device' },
     };
-    expect((await approveAndPay(t.deps, bountyInfo(), claimInfo())).kind).toBe('needs-confirmation');
+    expect((await approveAndPay(t.deps, bountyInfo(), claimInfo())).kind).toBe(
+      'needs-confirmation'
+    );
     expect(t.wallet.payCalls).toHaveLength(0);
   });
 
@@ -383,7 +390,7 @@ describe('held payouts', () => {
     expect(t.wallet.payCalls).toHaveLength(2);
   });
 
-  it('leaves another window\'s fresh lock alone', async () => {
+  it("leaves another window's fresh lock alone", async () => {
     const t = setup();
     await t.journal.put({
       bountyCoordinate: t.relay.coordinate,
@@ -410,7 +417,10 @@ describe('resolveHeldPayout', () => {
     await approveAndPay(t.deps, bountyInfo(), claimInfo());
     await resolveHeldPayout(t.deps, t.relay, 'paid');
     expect(t.relay.status).toBe('paid');
-    expect(t.relay.payout).toMatchObject({ resolution: 'creator-confirmed', paymentHash: 'hash-1' });
+    expect(t.relay.payout).toMatchObject({
+      resolution: 'creator-confirmed',
+      paymentHash: 'hash-1',
+    });
     expect(t.relay.payout?.preimage).toBeUndefined();
   });
 

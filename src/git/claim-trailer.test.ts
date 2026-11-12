@@ -74,7 +74,7 @@ describe('claimTrailerToken', () => {
     expect(claimTrailerToken(BOUNTY_ID, CLAIMANT.toUpperCase())).toBe(TOKEN);
   });
 
-  it('differs per bounty, so one claimant\'s trailers do not correlate', async () => {
+  it("differs per bounty, so one claimant's trailers do not correlate", async () => {
     const otherBounty = '22222222-2222-4222-8222-222222222222';
     expect(claimTrailerToken(otherBounty, CLAIMANT)).not.toBe(TOKEN);
   });
@@ -97,7 +97,10 @@ describe('verifyClaimTrailer', () => {
 
   it('reports "absent" when no commit carries the claimant pubkey', async () => {
     commit('unrelated work');
-    expect(await verifyClaimTrailer(BOUNTY_ID, CLAIMANT)).toMatchObject({ evidence: 'absent', commits: [] });
+    expect(await verifyClaimTrailer(BOUNTY_ID, CLAIMANT)).toMatchObject({
+      evidence: 'absent',
+      commits: [],
+    });
   });
 
   it('reports "in-history" for a trailer commit reachable from HEAD', async () => {
@@ -109,7 +112,7 @@ describe('verifyClaimTrailer', () => {
     expect(result.commits.map((c) => c.sha)).toContain(sha);
   });
 
-  it('does not match one claimant against another claimant\'s trailer', async () => {
+  it("does not match one claimant against another claimant's trailer", async () => {
     commit(`fix the test\n\n${CLAIM_TRAILER_KEY}: ${OTHER_TOKEN}`);
 
     expect((await verifyClaimTrailer(BOUNTY_ID, CLAIMANT)).evidence).toBe('absent');
@@ -178,7 +181,7 @@ describe('verifyClaimTrailer', () => {
   // shapes real teams actually use, and both have to give the creator the same
   // usable answer without either being treated as the "wrong" way to work.
   describe('across team workflows', () => {
-    it('shared feature branch: no PR, no merge, still in the creator\'s history', async () => {
+    it("shared feature branch: no PR, no merge, still in the creator's history", async () => {
       // Creator and claimant both work on the same branch. Nothing is ever
       // merged — the commit is simply there once the creator pulls.
       git(['checkout', '-b', 'feature/checkout']);

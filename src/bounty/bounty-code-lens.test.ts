@@ -129,10 +129,7 @@ describe('BountyCodeLensProvider', () => {
       };
       (findTestItemById as jest.Mock).mockReturnValue(mockItem);
 
-      bounties.set(
-        'test-1',
-        createBounty()
-      );
+      bounties.set('test-1', createBounty());
       provider = new BountyCodeLensProvider(bounties, emitter, undefined);
 
       const lenses = provider.provideCodeLenses(createMockDocument()) as vscode.CodeLens[];
@@ -226,11 +223,7 @@ describe('BountyCodeLensProvider', () => {
       };
       (findTestItemById as jest.Mock).mockReturnValue(mockItem);
 
-      bounties.set(
-        'test-1',
-        createBounty({
-        })
-      );
+      bounties.set('test-1', createBounty({}));
       provider = new BountyCodeLensProvider(bounties, emitter, undefined);
 
       const doc = createMockDocument();
@@ -476,11 +469,7 @@ describe('BountyCodeLensProvider', () => {
       };
       (findTestItemById as jest.Mock).mockReturnValue(mockItem);
 
-      bounties.set(
-        'test-1',
-        createBounty({
-        })
-      );
+      bounties.set('test-1', createBounty({}));
       provider = new BountyCodeLensProvider(bounties, emitter, 'creator-pub');
 
       const doc = createMockDocument();
@@ -528,11 +517,7 @@ describe('BountyCodeLensProvider', () => {
       };
       (findTestItemById as jest.Mock).mockReturnValue(mockItem);
 
-      bounties.set(
-        'test-1',
-        createBounty({
-        })
-      );
+      bounties.set('test-1', createBounty({}));
       provider = new BountyCodeLensProvider(bounties, emitter, undefined);
 
       const doc = createMockDocument();

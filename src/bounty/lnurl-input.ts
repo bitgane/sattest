@@ -2,7 +2,6 @@ import * as vscode from 'vscode';
 import { getLnurlLimits } from './bounty-store.js';
 import { parsePayoutAddress } from '../lightning/lnurl-pay.js';
 
-
 /** Pause in typing before an address's limits are looked up. */
 const LIMITS_LOOKUP_DEBOUNCE_MS = 400;
 

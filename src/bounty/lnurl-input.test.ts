@@ -34,9 +34,9 @@ describe('promptForLnurl', () => {
   });
 
   // Grab the validateInput callback the prod code hands to showInputBox.
-  function getValidator(
-    opts?: { amountSats?: number }
-  ): (v: string) => Promise<string | vscode.InputBoxValidationMessage | null | undefined> {
+  function getValidator(opts?: {
+    amountSats?: number;
+  }): (v: string) => Promise<string | vscode.InputBoxValidationMessage | null | undefined> {
     (vscode.window.showInputBox as jest.Mock).mockResolvedValue(undefined);
     void promptForLnurl('t', 'p', opts);
     const passed = (vscode.window.showInputBox as jest.Mock).mock.calls.at(-1)![0];
@@ -129,10 +129,7 @@ describe('promptForLnurl — limit lookups while typing', () => {
     });
     const { promptForLnurl } = await import('./lnurl-input.js');
     await promptForLnurl('t', 'p', { amountSats: 21 });
-    await Promise.all([
-      validate!('alice@getalby.co'),
-      validate!('alice@getalby.com'),
-    ]);
+    await Promise.all([validate!('alice@getalby.co'), validate!('alice@getalby.com')]);
     expect(getLnurlLimits).toHaveBeenCalledTimes(1);
     expect(getLnurlLimits).toHaveBeenCalledWith('alice@getalby.com');
   });
