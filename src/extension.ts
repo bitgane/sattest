@@ -11,7 +11,6 @@ import { BountyCodeLensProvider } from './bounty/bounty-code-lens.js';
 import { initBountyStore, rankBounties } from './bounty/bounty-store.js';
 import { buildTestItemIndex, findTestItemById } from './test/test-item.util.js';
 import { activateTestController } from './test/test-controller.js';
-import { CustomTestItem } from './test/test-item-wrapper.js';
 import { connectNostr, refreshNostrHandleIfStale } from './api/nostr.api.js';
 import { connectNostrCommand } from './bounty/commands/connect-nostr.js';
 import { connectWalletCommand } from './bounty/commands/connect-wallet.js';
@@ -274,11 +273,9 @@ function attachTestItems(ranked: BountyInfo[], bounties: Map<string, BountyInfo>
       return;
     }
     seenThisBatch.add(b.testId);
-    const testItem = findTestItemById(b.testId, testItemIndex) as CustomTestItem;
+    const testItem = findTestItemById(b.testId, testItemIndex);
     if (testItem) {
       b.testItem = testItem;
-    } else {
-      console.warn('No TestItem found:');
     }
     bounties.set(b.testId, b);
   });

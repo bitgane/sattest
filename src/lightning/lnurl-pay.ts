@@ -1,4 +1,10 @@
-import { assertPublicHttpUrl, FetchGuardOptions, readJsonCapped, readTextCapped } from './ssrf.js';
+import {
+  assertPublicHttpUrl,
+  fetchPublicHttps,
+  FetchGuardOptions,
+  readJsonCapped,
+  readTextCapped,
+} from './ssrf.js';
 import { decodeInvoice } from './bolt11.js';
 
 /**
@@ -30,8 +36,11 @@ export interface LnurlOptions extends FetchGuardOptions {
   fetchImpl?: LnurlFetch;
 }
 
-const defaultFetch: LnurlFetch = (url, init) =>
-  fetch(url, init) as unknown as ReturnType<LnurlFetch>;
+/** Public https only, with the address re-checked at connection time. */
+const publicFetch: LnurlFetch = (url, init) => fetchPublicHttps(url, init);
+
+/** Plain fetch, for tests that run a local LNURL server (allowPrivateNetwork). */
+const localFetch: LnurlFetch = (url, init) => fetch(url, init) as unknown as ReturnType<LnurlFetch>;
 
 /** Shape of the LUD-06 `payRequest` document, as much of it as we rely on. */
 export interface LnurlPayRequest {
@@ -178,7 +187,7 @@ export function resolveLnurlEndpoint(input: string): string {
 
 async function getJson(url: string, opts: LnurlOptions): Promise<unknown> {
   await assertPublicHttpUrl(url, opts);
-  const doFetch = opts.fetchImpl ?? defaultFetch;
+  const doFetch = opts.fetchImpl ?? (opts.allowPrivateNetwork ? localFetch : publicFetch);
   const response = await doFetch(url, {
     method: 'GET',
     signal: AbortSignal.timeout(LNURL_HTTP_TIMEOUT_MS),

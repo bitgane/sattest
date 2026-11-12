@@ -1,7 +1,7 @@
 import type { Event } from 'nostr-tools/pure';
 import type { Filter } from 'nostr-tools/filter';
 import { SimplePool } from 'nostr-tools/pool';
-import type { KeyValueStore } from '../lightning/payout.js';
+import { KeyedCollection, type KeyValueStore } from '../lightning/payout.js';
 import { ConnectingPool, publishToRelays } from './publish.js';
 import { isPublicRelayUrl } from './relay-url.js';
 
@@ -162,17 +162,27 @@ export class RelayClient {
     }
   }
 
+  /** One key per queued event, so windows sharing globalState never drop each other's. */
+  private queue(): KeyedCollection<Event> | undefined {
+    return this.store && new KeyedCollection<Event>(this.store, OUTBOX_KEY, (e) => e.id);
+  }
+
+  /** Queued events, oldest first. */
   private outbox(): Event[] {
-    return this.store?.get<Event[]>(OUTBOX_KEY) ?? [];
+    return (this.queue()?.all() ?? []).sort((a, b) => a.created_at - b.created_at);
   }
 
   private async enqueue(event: Event): Promise<void> {
-    if (!this.store) {
+    const queue = this.queue();
+    if (!queue) {
       return;
     }
-    const queue = this.outbox().filter((e) => e.id !== event.id);
-    queue.push(event);
-    await this.store.update(OUTBOX_KEY, queue.slice(-OUTBOX_LIMIT));
+    await queue.put(event);
+    // Bounded: drop the oldest beyond the limit.
+    const all = this.outbox();
+    for (const old of all.slice(0, Math.max(0, all.length - OUTBOX_LIMIT))) {
+      await queue.remove(old.id);
+    }
   }
 
   /**
@@ -198,9 +208,11 @@ export class RelayClient {
           /* stays queued */
         }
       }
-      const remaining = this.outbox().filter((e) => !sent.has(e.id));
-      await this.store!.update(OUTBOX_KEY, remaining);
-      return remaining.length;
+      const queue = this.queue()!;
+      for (const id of sent) {
+        await queue.remove(id);
+      }
+      return this.outbox().length;
     })();
     try {
       return await this.flushing;

@@ -7,19 +7,20 @@
  * LNURL would otherwise be fetched from inside the creator's network: their
  * router admin page, a dev server on localhost, a cloud metadata endpoint.
  *
- * Usage: call `await assertPublicHttpUrl(url)` immediately before fetching a
- * user-derived URL, and set `redirect: 'manual'` on that fetch so a 3xx can't
- * bounce past the check (defeating it via an open redirect to an internal IP).
+ * Usage: call `await assertPublicHttpUrl(url)` before fetching a user-derived
+ * URL, then fetch it with `fetchPublicHttps`, which never follows redirects (so
+ * a 3xx can't bounce past the check to an internal IP).
  *
- * Residual risk: a pre-fetch DNS check can't fully stop DNS rebinding (the name
- * resolving to a public IP here and a private IP at fetch time). That requires
- * attacker-controlled authoritative DNS with a low TTL and winning a race —
- * a far higher bar than the trivial `http://10.0.0.1` / metadata cases this
- * blocks. Pinning the resolved IP through the socket would close it fully but
- * breaks TLS SNI/cert validation, so we accept the residual for now.
+ * DNS rebinding (the name resolving to a public IP for the check and a private
+ * one for the connection) is closed by `fetchPublicHttps`: its socket's own DNS
+ * lookup refuses non-public addresses, so the address that is checked is the
+ * address that is dialled. TLS still validates against the hostname, because
+ * only resolution is hooked, not the host the request names.
  */
 import { lookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
+import { lookup as lookupCallback, type LookupAddress } from 'node:dns';
+import { request as httpsRequest } from 'node:https';
+import { isIP, type LookupFunction } from 'node:net';
 
 export interface FetchGuardOptions {
   /**
@@ -236,6 +237,61 @@ export async function assertPublicHttpUrl(
   if (addresses.length === 0 || addresses.some(isBlockedAddress)) {
     throw new Error('Refusing to fetch a URL that resolves to a non-public address');
   }
+}
+
+/**
+ * DNS lookup for outbound sockets that refuses non-public addresses. Used as
+ * the socket's `lookup`, it runs at connection time, so a name can't pass
+ * `assertPublicHttpUrl` and then resolve somewhere private for the connection.
+ */
+export const publicOnlyLookup: LookupFunction = (hostname, options, callback) => {
+  lookupCallback(hostname, { ...options, all: true }, (err, addresses) => {
+    if (err) {
+      callback(err, '', 0);
+      return;
+    }
+    const list = addresses as unknown as LookupAddress[];
+    if (list.length === 0 || list.some((a) => isBlockedAddress(a.address))) {
+      const refused = Object.assign(
+        new Error('Refusing to connect: host resolves to a non-public address'),
+        { code: 'ENOTPUBLIC' }
+      );
+      callback(refused, '', 0);
+      return;
+    }
+    if (options.all) {
+      (callback as unknown as (e: null, a: LookupAddress[]) => void)(null, list);
+    } else {
+      callback(null, list[0].address, list[0].family);
+    }
+  });
+};
+
+/**
+ * A GET over https whose connection only ever reaches a public address (see
+ * `publicOnlyLookup`). Redirects are not followed: a 3xx comes back as a
+ * non-ok response. The body is the raw response stream, for the capped readers
+ * below.
+ */
+export function fetchPublicHttps(
+  url: string,
+  init: { signal?: AbortSignal; headers?: Record<string, string> } = {}
+): Promise<{ ok: boolean; status: number; body: unknown }> {
+  if (!url.startsWith('https://')) {
+    return Promise.reject(new Error('Refusing to fetch a non-https URL'));
+  }
+  return new Promise((resolve, reject) => {
+    const req = httpsRequest(
+      url,
+      { method: 'GET', headers: init.headers, signal: init.signal, lookup: publicOnlyLookup },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        resolve({ ok: status >= 200 && status < 300, status, body: res });
+      }
+    );
+    req.on('error', reject);
+    req.end();
+  });
 }
 
 /**

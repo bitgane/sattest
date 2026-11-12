@@ -7,6 +7,7 @@ import {
   normalizedTestPath,
   normalizedTestId,
   parseRepoSlug,
+  isInsideFolder,
 } from './test-item.util.js';
 import { getTestController } from './test-controller.js';
 
@@ -127,6 +128,20 @@ describe('normalizedTestPath', () => {
   });
 });
 
+describe('isInsideFolder', () => {
+  it.each([
+    ['/work/app', '/work/app', true],
+    ['/work/app/src/a.test.ts', '/work/app', true],
+    ['/work/app/src/a.test.ts', '/work/app/', true],
+    ['C:\\work\\app\\a.test.ts', 'C:\\work\\app', true],
+    ['/work/app2/a.test.ts', '/work/app', false],
+    ['/elsewhere/a.test.ts', '/work/app', false],
+    ['/work/app/a.test.ts', '', false],
+  ])('%s inside %s → %s', (path, root, expected) => {
+    expect(isInsideFolder(path, root)).toBe(expected);
+  });
+});
+
 describe('normalizedTestId', () => {
   it('returns test.id when it does not start with workspace root', () => {
     const test = {
@@ -134,6 +149,15 @@ describe('normalizedTestId', () => {
       uri: { fsPath: '/mock/workspace/src/foo.test.ts' },
     } as any;
     expect(normalizedTestId(test)).toBe('some-other-id');
+  });
+
+  it('leaves a sibling folder that shares the root prefix alone', () => {
+    const test = {
+      id: '/mock/workspace2/src/foo.test.ts#myTest',
+      uri: { fsPath: '/mock/workspace2/src/foo.test.ts' },
+    } as unknown as vscode.TestItem;
+    // Not rewritten to "2/src/…": it isn't in the workspace, and add-bounty refuses it.
+    expect(normalizedTestId(test)).toBe('/mock/workspace2/src/foo.test.ts#myTest');
   });
 
   it('normalizes test id to relative path with hash', () => {
@@ -188,17 +212,13 @@ describe('findTestItemById', () => {
 
     const result = findTestItemById('file.test.ts#myTest');
     expect(result).toBeDefined();
-    expect(result.id).toBe('file.test.ts#myTest');
-    expect(result.label).toBe('myTest');
+    expect(result!.id).toBe('file.test.ts#myTest');
+    expect(result!.label).toBe('myTest');
   });
 
-  it('returns dummy wrapper when no item found', () => {
+  it('returns undefined when no item is found', () => {
     (myTestController().items.forEach as jest.Mock).mockImplementation(() => {});
-
-    const result = findTestItemById('nonexistent-test');
-    expect(result).toBeDefined();
-    expect(result.id).toBe('nonexistent-test');
-    expect(result.label).toBe('Unknown Test');
+    expect(findTestItemById('nonexistent-test')).toBeUndefined();
   });
 });
 

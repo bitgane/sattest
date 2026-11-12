@@ -114,7 +114,10 @@ export function buildTestItemIndex(): Map<string, vscode.TestItem> {
  * no early exit, so that walk always traversed every item in the tree even after
  * matching — the index replaces it outright.
  */
-export function findTestItemById(id: string, index?: Map<string, vscode.TestItem>): CustomTestItem {
+export function findTestItemById(
+  id: string,
+  index?: Map<string, vscode.TestItem>
+): CustomTestItem | undefined {
   const realItem = (index ?? buildTestItemIndex()).get(id.trim());
 
   if (realItem) {
@@ -134,14 +137,8 @@ export function findTestItemById(id: string, index?: Map<string, vscode.TestItem
 
     return wrapper;
   }
-  // Fallback: create dummy wrapper if not found
-  console.warn('[findTestItemById] No real TestItem found – creating dummy');
-  return new TestItemWrapper(
-    id,
-    'Unknown Test',
-    undefined,
-    new vscode.Range(0, 0, 0, 0) // dummy fallback range
-  );
+  // The test was deleted, renamed, or isn't discovered yet.
+  return undefined;
 }
 
 /**
@@ -154,6 +151,18 @@ export function findTestItemById(id: string, index?: Map<string, vscode.TestItem
 export function testIdFilePath(testId: string): string {
   const hashIndex = testId.indexOf('#');
   return hashIndex === -1 ? testId : testId.slice(0, hashIndex);
+}
+
+/**
+ * True when `fsPath` is `root` or inside it. A sibling that merely shares the
+ * prefix (`/work/app2` next to `/work/app`) is not inside.
+ */
+export function isInsideFolder(fsPath: string, root: string): boolean {
+  const base = root.replace(/[\\/]+$/, '');
+  if (!base) {
+    return false;
+  }
+  return fsPath === base || fsPath.startsWith(`${base}/`) || fsPath.startsWith(`${base}\\`);
 }
 
 export const workspaceRoot = () => {
@@ -220,7 +229,7 @@ export const normalizedTestId = (test: vscode.TestItem) => {
   let testName = '';
   const rootPath = workspaceRoot();
 
-  if (rootPath && !testId.startsWith(rootPath)) {
+  if (rootPath && !isInsideFolder(testIdFilePath(testId), rootPath)) {
     return testId;
   }
   // Compute relative path from workspace root

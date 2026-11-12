@@ -57,8 +57,13 @@ describe('RelayClient.publish', () => {
     const store = {
       get: <T>(k: string) => data.get(k) as T | undefined,
       update: async (k: string, v: unknown) => {
-        data.set(k, v);
+        if (v === undefined) {
+          data.delete(k);
+        } else {
+          data.set(k, v);
+        }
       },
+      keys: () => [...data.keys()],
     };
     const client = new RelayClient(() => ['wss://relay.test'], { pool, store });
     pool.unreachable = true;
@@ -67,6 +72,27 @@ describe('RelayClient.publish', () => {
     pool.unreachable = false;
     expect(await client.flushOutbox()).toBe(0);
     expect(pool.events.map((e) => e.id)).toContain(event.id);
+    expect([...data.keys()]).toEqual([]); // sent events leave the queue
+  });
+
+  it('flushes events an earlier version queued as one array', async () => {
+    const pool = new MemoryPool();
+    const data = new Map<string, unknown>([['sattest.relayOutbox', [event]]]);
+    const store = {
+      get: <T>(k: string) => data.get(k) as T | undefined,
+      update: async (k: string, v: unknown) => {
+        if (v === undefined) {
+          data.delete(k);
+        } else {
+          data.set(k, v);
+        }
+      },
+      keys: () => [...data.keys()],
+    };
+    const client = new RelayClient(() => ['wss://relay.test'], { pool, store });
+    expect(await client.flushOutbox()).toBe(0);
+    expect(pool.events.map((e) => e.id)).toContain(event.id);
+    expect([...data.keys()]).toEqual([]);
   });
 
   it('never names relays in its error message', async () => {

@@ -2,7 +2,7 @@ import type { BountyInfo, BountyPayout, ClaimInfo } from '../bounty/bounty.types
 import type { BountyEventStatus } from '../api/nostr-protocol.js';
 import { RESOLUTION_CREATOR_CONFIRMED } from '../api/nostr-protocol.js';
 import { randomUUID } from 'crypto';
-import { decodeInvoice, invoiceIsLive } from './bolt11.js';
+import { decodeInvoice, invoiceIsLive, maxRouteHintFeeMsat } from './bolt11.js';
 import type { NwcPaymentLookup } from './nwc-client.js';
 import { NwcPayoutError, NwcWalletError, describeWalletRefusal } from './nwc-client.js';
 
@@ -55,6 +55,15 @@ export const LOCK_LEASE_MS = 5 * 60_000;
 /** Invoices valid for longer than this are refused: a held payout must be able to expire. */
 export const MAX_INVOICE_EXPIRY_SECONDS = 24 * 60 * 60;
 
+/**
+ * The most an invoice's route hints may add in fees: 10 sats plus 1% of the
+ * payout. Real wallets' channel providers charge well under this; a claimant
+ * who writes larger hint fees is trying to make the creator pay extra.
+ */
+export function maxHintFeeMsat(amountMsat: number): number {
+  return 10_000 + Math.floor(amountMsat / 100);
+}
+
 export interface JournalEntry {
   bountyCoordinate: string;
   bountyId: string;
@@ -76,18 +85,108 @@ export interface JournalEntry {
 /** Persistent key-value store — VS Code's `globalState` satisfies it. */
 export interface KeyValueStore {
   get<T>(key: string): T | undefined;
+  /** Setting `undefined` removes the key. */
   update(key: string, value: unknown): Thenable<void> | Promise<void>;
+  keys(): readonly string[];
+}
+
+/**
+ * A collection kept as one key per item (`<prefix>/<id>`).
+ *
+ * VS Code's globalState is shared by every window, but each window works on
+ * its own cached copy. Rewriting one object holding every item let a window
+ * with a stale copy drop another window's item; with a key per item, windows
+ * writing different items never touch the same key.
+ *
+ * Items stored by earlier versions under the bare `prefix` as one object or
+ * array are still read, and moved to their own keys on the first write.
+ */
+export class KeyedCollection<T> {
+  constructor(
+    private readonly store: KeyValueStore,
+    private readonly prefix: string,
+    private readonly idOf: (item: T) => string
+  ) {}
+
+  private keyFor(id: string): string {
+    return `${this.prefix}/${id}`;
+  }
+
+  private legacy(): T[] {
+    const old = this.store.get<Record<string, T> | T[]>(this.prefix);
+    if (!old) {
+      return [];
+    }
+    return Array.isArray(old) ? old : Object.values(old);
+  }
+
+  all(): T[] {
+    const items = new Map<string, T>();
+    for (const item of this.legacy()) {
+      items.set(this.idOf(item), item);
+    }
+    for (const key of this.store.keys()) {
+      if (key.startsWith(`${this.prefix}/`)) {
+        const item = this.store.get<T>(key);
+        if (item !== undefined) {
+          items.set(key.slice(this.prefix.length + 1), item);
+        }
+      }
+    }
+    return [...items.values()];
+  }
+
+  get(id: string): T | undefined {
+    return this.store.get<T>(this.keyFor(id)) ?? this.legacy().find((i) => this.idOf(i) === id);
+  }
+
+  /**
+   * The item's own key is written before anything is awaited (globalState
+   * updates its in-memory copy synchronously), so a check-then-put with no
+   * await between them stays atomic within this window.
+   */
+  async put(item: T): Promise<void> {
+    const write = this.store.update(this.keyFor(this.idOf(item)), item);
+    await this.migrate();
+    await write;
+  }
+
+  async remove(id: string): Promise<void> {
+    // Migrate first: removing before would let the legacy copy bring it back.
+    await this.migrate();
+    await this.store.update(this.keyFor(id), undefined);
+  }
+
+  private async migrate(): Promise<void> {
+    const old = this.legacy();
+    if (old.length === 0) {
+      return;
+    }
+    for (const item of old) {
+      const key = this.keyFor(this.idOf(item));
+      if (this.store.get(key) === undefined) {
+        await this.store.update(key, item);
+      }
+    }
+    await this.store.update(this.prefix, undefined);
+  }
 }
 
 export class PayoutJournal {
-  constructor(private readonly store: KeyValueStore) {}
+  private readonly entries: KeyedCollection<JournalEntry>;
+
+  constructor(store: KeyValueStore) {
+    // Keyed by bounty, so two windows paying different bounties never write
+    // the same key.
+    this.entries = new KeyedCollection(store, PAYOUT_JOURNAL_KEY, (e) => e.bountyCoordinate);
+  }
 
   all(): Record<string, JournalEntry> {
-    return { ...(this.store.get<Record<string, JournalEntry>>(PAYOUT_JOURNAL_KEY) ?? {}) };
+    return Object.fromEntries(this.entries.all().map((e) => [e.bountyCoordinate, e]));
   }
 
   get(bountyCoordinate: string): JournalEntry | undefined {
-    return this.all()[bountyCoordinate];
+    return this.entries.get(bountyCoordinate);
   }
 
   /**
@@ -96,25 +195,19 @@ export class PayoutJournal {
    * this extension host can't both succeed.
    */
   async create(entry: JournalEntry): Promise<boolean> {
-    const all = this.all();
-    if (all[entry.bountyCoordinate]) {
+    if (this.entries.get(entry.bountyCoordinate)) {
       return false;
     }
-    all[entry.bountyCoordinate] = entry;
-    await this.store.update(PAYOUT_JOURNAL_KEY, all);
+    await this.entries.put(entry);
     return true;
   }
 
   async put(entry: JournalEntry): Promise<void> {
-    const all = this.all();
-    all[entry.bountyCoordinate] = entry;
-    await this.store.update(PAYOUT_JOURNAL_KEY, all);
+    await this.entries.put(entry);
   }
 
   async remove(bountyCoordinate: string): Promise<void> {
-    const all = this.all();
-    delete all[bountyCoordinate];
-    await this.store.update(PAYOUT_JOURNAL_KEY, all);
+    await this.entries.remove(bountyCoordinate);
   }
 }
 
@@ -442,6 +535,12 @@ export async function approveAndPay(
       }
       if (!invoiceIsLive(invoice, nowMs(deps) / 1000)) {
         throw new Error('the invoice has already expired');
+      }
+      const amountMsat = fresh.amountSats * 1000;
+      if (maxRouteHintFeeMsat(invoice, amountMsat) > maxHintFeeMsat(amountMsat)) {
+        throw new Error(
+          'the invoice asks for routing fees above 10 sats + 1% of the bounty, which Sattest refuses'
+        );
       }
       paymentHash = invoice.paymentHash;
       invoiceExpiresAt = invoice.timestamp + invoice.expirySeconds;

@@ -576,4 +576,17 @@ describe('false positives and pathological input', () => {
     findTestsInContent(content, 'FooTest.java');
     expect(Date.now() - started).toBeLessThan(500);
   });
+
+  it.each(['java', 'cs'])('matches %s method declarations in linear time', (ext) => {
+    const pattern = getConfigForExtension(ext)!.patterns.find((p) => p.kind === 'annotation');
+    const methodRegex = (pattern as { methodRegex: RegExp }).methodRegex;
+    // Straight at the regex, past the line-length cap: the old pattern took
+    // over 20 s on this line.
+    const started = Date.now();
+    expect(methodRegex.exec('a '.repeat(16_000))).toBeNull();
+    expect(Date.now() - started).toBeLessThan(200);
+    expect(
+      methodRegex.exec('    public static List<Map<String, Integer>> shouldWork (int x)')?.[1]
+    ).toBe('shouldWork');
+  });
 });

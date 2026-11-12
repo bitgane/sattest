@@ -28,9 +28,11 @@ jest.mock('../lightning/bolt11.js', () => ({
       paymentHash: hash,
       timestamp: Math.floor(Date.now() / 1000),
       expirySeconds: 3600,
+      routeHints: [],
     };
   },
   invoiceIsLive: jest.requireActual('../lightning/bolt11.js').invoiceIsLive,
+  maxRouteHintFeeMsat: jest.requireActual('../lightning/bolt11.js').maxRouteHintFeeMsat,
 }));
 
 // Not reached — signing and decryption are injected — but bounty-store imports
@@ -45,8 +47,13 @@ function memoryStore(): KeyValueStore {
   return {
     get: <T>(k: string) => data.get(k) as T | undefined,
     update: async (k: string, v: unknown) => {
-      data.set(k, v);
+      if (v === undefined) {
+        data.delete(k);
+      } else {
+        data.set(k, v);
+      }
     },
+    keys: () => [...data.keys()],
   };
 }
 

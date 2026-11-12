@@ -79,8 +79,10 @@ export const LANGUAGE_CONFIGS: LanguageTestConfig[] = [
       {
         kind: 'annotation',
         annotationRegex: /@(?:Test|ParameterizedTest|RepeatedTest)\b/,
-        methodRegex:
-          /(?:public\s+|protected\s+|private\s+)?(?:static\s+)?(?:void|[\w<>\[\],.?\s]+?)\s+(\w+)\s*\(/,
+        // Modifiers and the return type as whitespace-separated tokens, then
+        // the method name. Token characters exclude whitespace, so a line can
+        // only be split one way and matching stays linear in its length.
+        methodRegex: /^\s*(?:[\w<>\[\],.?@]+\s+)+(\w+)\s*\(/,
         nameGroup: 1,
         lookahead: 10,
       },
@@ -149,8 +151,8 @@ export const LANGUAGE_CONFIGS: LanguageTestConfig[] = [
       {
         kind: 'annotation',
         annotationRegex: /\[(?:Fact|Theory|Test|TestCase|TestMethod)\b/,
-        methodRegex:
-          /(?:public|private|protected|internal)?\s*(?:async\s+)?(?:Task\s+|void\s+|[\w<>\[\],.?\s]+?\s+)(\w+)\s*\(/,
+        // Same shape as Java: whitespace-separated modifier/type tokens, then the name.
+        methodRegex: /^\s*(?:[\w<>\[\],.?]+\s+)+(\w+)\s*\(/,
         nameGroup: 1,
         lookahead: 5,
       },

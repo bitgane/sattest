@@ -59,7 +59,11 @@ jest.mock('../git/repo-identity', () => ({
 }));
 
 jest.mock('../test/test-item.util', () => ({
-  normalizedTestId: jest.fn().mockImplementation((test: any) => test.id),
+  // Repository-relative, as the real one produces for a test under the root.
+  normalizedTestId: jest.fn().mockImplementation((test: any) => `/${test.id}`),
+  workspaceRoot: jest.fn(() => '/fake'),
+  isInsideFolder: (fsPath: string, root: string) =>
+    fsPath === root || fsPath.startsWith(`${root}/`),
   removeParentLabelFromTestId: jest.fn().mockImplementation((test: any) => test.id),
   getRepoSlug: jest.fn().mockResolvedValue('owner/repo'),
 }));
@@ -248,6 +252,33 @@ describe('addBountyCommand', () => {
 
     expect(bounties.size).toBe(0);
     expect(mockEmitter.fire).not.toHaveBeenCalled();
+  });
+
+  it('refuses a test outside the first workspace folder, before asking anything', async () => {
+    addBountyCommand(bounties, mockEmitter as any, createMockContext());
+    await capturedHandler!(
+      createMockTestItem({ uri: vscode.Uri.file('/fake2/other.test.ts') }) // a sibling, not inside
+    );
+
+    expect(vscode.window.showInputBox).not.toHaveBeenCalled();
+    expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(
+      expect.stringContaining('single test inside')
+    );
+    expect(createBountyApi).not.toHaveBeenCalled();
+  });
+
+  it('never publishes an absolute path (a whole-file item)', async () => {
+    const { normalizedTestId } = require('../test/test-item.util');
+    (normalizedTestId as jest.Mock).mockReturnValueOnce('/fake/path.test.ts');
+    (vscode.window.showInputBox as jest.Mock).mockResolvedValueOnce('1000');
+
+    addBountyCommand(bounties, mockEmitter as any, createMockContext());
+    await capturedHandler!(createMockTestItem());
+
+    expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(
+      expect.stringContaining('not a whole file')
+    );
+    expect(createBountyApi).not.toHaveBeenCalled();
   });
 
   it('shows error when nostr pubkey not configured and connect fails', async () => {

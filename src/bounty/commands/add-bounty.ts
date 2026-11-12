@@ -1,7 +1,12 @@
 import * as vscode from 'vscode';
 import { showError, showInfo, showWarning } from '../../util/notify.js';
 import { BountyInfo } from '../bounty.types.js';
-import { getRepoSlug, normalizedTestId } from '../../test/test-item.util.js';
+import {
+  getRepoSlug,
+  isInsideFolder,
+  normalizedTestId,
+  workspaceRoot,
+} from '../../test/test-item.util.js';
 import { CustomTestItem } from '../../test/test-item-wrapper.js';
 import { announceBounty, createBounty } from '../bounty-store.js';
 import { connectNostr } from '../../api/nostr.api.js';
@@ -42,6 +47,19 @@ export const addBountyCommand = (
       );
       return;
     }
+    // A bounty names its test by a path relative to the repository. A test in
+    // another workspace folder has no such path, and falling back to its
+    // absolute path would publish this machine's directory layout.
+    const root = workspaceRoot();
+    if (!root || !test.uri || !isInsideFolder(test.uri.fsPath, root)) {
+      const folder = vscode.workspace.workspaceFolders?.[0]?.name;
+      showError(
+        `Bounties can only go on a single test inside ${
+          folder ? `the "${folder}" folder` : 'the first workspace folder'
+        }.`
+      );
+      return;
+    }
 
     // Bounties are scoped to (and encrypted for) this repository, identified
     // by its first commit. Check before asking anything else.
@@ -74,6 +92,11 @@ export const addBountyCommand = (
     const amountSats = Number(amountInput.trim());
     try {
       const testId = normalizedTestId(test);
+      if (!testId.startsWith('/') || isInsideFolder(testId, root)) {
+        // Never publish an absolute path (a whole-file item keeps its absolute id).
+        showError('Pick a single test, not a whole file, to put a bounty on.');
+        return;
+      }
 
       let userNostrPubkey = await getNostrUserPubkey();
       if (!userNostrPubkey) {
