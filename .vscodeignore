@@ -1,21 +1,15 @@
-# Files left out of the packaged .vsix. The extension runs from out/ (compiled
-# JS), package.json, images/icon.png and its production node_modules — vsce adds
-# those itself. Everything else here is source, tooling or test-only.
-#
-# Careful with out/test/: despite the name it holds runtime code (the test
-# controller and language configs), so only *.test.js files are excluded.
+# Files left out of the packaged .vsix. The extension runs from the esbuild
+# bundle in dist/ (see esbuild.mjs); vsce adds package.json, README, LICENSE and
+# images/icon.png itself, and `npm run package` passes --no-dependencies, so
+# node_modules is never shipped — everything the extension needs is bundled.
 
-# Sources and type info — out/ is what runs
+# Sources, type info and the tsc output (used by tests and scripts only)
 src/**
+out/**
 **/*.ts
 **/*.map
 tsconfig.json
-
-# Compiled tests and test scaffolding
-out/**/*.test.js
-out/__mocks__/**
-out/jest.setup.js
-out/testing/**
+esbuild.mjs
 
 # Tooling and config
 .github/**
@@ -31,9 +25,9 @@ scripts/**
 docs/**
 coverage/**
 
-# nostr-tools lists typescript as an optional peer dependency; nothing loads it
-# at runtime, and it was 20 MB of the 25 MB package.
-node_modules/typescript/**
+# Bundled into dist/extension.cjs; listed too in case --no-dependencies is
+# forgotten.
+node_modules/**
 
 # Not needed in the installed extension
 examples/**

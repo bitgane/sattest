@@ -37,6 +37,9 @@ jobs:
       - name: Format check
         run: npm run format:check
 
+      - name: Bundle
+        run: node esbuild.mjs --production
+
       - name: Test
         run: npm test
 

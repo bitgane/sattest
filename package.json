@@ -49,7 +49,7 @@
     "onLanguage:c",
     "onView:testing"
   ],
-  "main": "./out/extension.js",
+  "main": "./dist/extension.cjs",
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": false,
@@ -188,16 +188,18 @@
     }
   },
   "scripts": {
-    "vscode:prepublish": "npm run compile",
+    "vscode:prepublish": "tsc -p ./ --noEmit && node esbuild.mjs --production",
     "compile": "tsc -p ./",
-    "watch": "tsc -watch -p ./",
+    "bundle": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
     "pretest": "npm run compile && npm run lint",
     "lint": "eslint src",
     "test": "jest",
     "test:coverage": "jest --coverage",
     "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,js,jsx,json,md}\"",
-    "inspect": "node scripts/sattest-inspect.mjs"
+    "inspect": "node scripts/sattest-inspect.mjs",
+    "package": "vsce package --no-dependencies"
   },
   "devDependencies": {
     "@types/jest": "^30.0.0",
@@ -206,6 +208,8 @@
     "@types/vscode": "^1.106.0",
     "@vscode/test-cli": "^0.0.15",
     "@vscode/test-electron": "^2.5.2",
+    "@vscode/vsce": "4.0.0",
+    "esbuild": "0.28.2",
     "eslint": "^9.39.1",
     "jest": "^30.5.2",
     "prettier": "^3.8.1",

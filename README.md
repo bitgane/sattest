@@ -197,15 +197,24 @@ npm test
 
 ### Building
 
+The extension runs from a single esbuild bundle, `dist/extension.cjs`:
+
 ```bash
-npm run compile
+npm run bundle
 ```
+
+`npm run watch` rebuilds it on every change (use this while debugging in the Extension
+Development Host). `npm run compile` runs `tsc` into `out/`, which the tests and the inspect
+script use; `out/` is not shipped.
 
 ### Packaging a release
 
 ```bash
-npx vsce package
+npm run package
 ```
+
+This type-checks, builds a minified bundle and writes the `.vsix`. The package contains the
+bundle and `dist/THIRD_PARTY_NOTICES.txt`, not `node_modules`.
 
 ### Inspecting bounties on relays
 
