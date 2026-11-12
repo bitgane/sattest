@@ -118,6 +118,24 @@ export function normalizeAccountKey(value: string): string | undefined {
   }
 }
 
+/** Normalise a list of trusted creator keys (hex or npub) to a set of hex pubkeys. */
+export function toPubkeySet(keys: readonly string[]): Set<string> {
+  return new Set(keys.map(normalizeAccountKey).filter((v): v is string => !!v));
+}
+
+/** Short display form of a pubkey: `npub1abcd…wxyz`. */
+export function shortNpub(pubkey: string | undefined): string {
+  if (!pubkey) {
+    return 'an unknown key';
+  }
+  try {
+    const npub = nip19.npubEncode(pubkey);
+    return `${npub.slice(0, 10)}…${npub.slice(-4)}`;
+  } catch {
+    return `${pubkey.slice(0, 8)}…${pubkey.slice(-4)}`;
+  }
+}
+
 let warnedBadAccount = false;
 
 /** The Sattest account's hex public key, or undefined when not (validly) set. */

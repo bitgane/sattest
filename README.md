@@ -64,7 +64,7 @@ Sattest discovers tests in all major languages and frameworks:
 ## Setup
 
 1. Open Command Palette (`Ctrl+Shift+P`)
-2. Connect your Nostr identity with `Ctrl+Alt+N` (`Cmd+Alt+N` on Mac) to sign bounties
+2. Connect your Nostr identity with **Sattest Nostr: Connect Nostr** to sign bounties
 3. Connect a Lightning wallet with **Bounty: Connect Lightning Wallet (NWC)** — paste the
    `nostr+walletconnect://…` connection string from Alby Hub, Coinos, Phoenix, etc.
 4. Run **Bounty: Add Bounty** on a test (or right-click a test → Add Bounty) and enter an
@@ -85,6 +85,10 @@ flow launches automatically.
 | Your wallet connection (NWC) | VS Code secret storage on your machine | Only you |
 | Payout journal (in-flight payouts) | VS Code storage on your machine | Only you |
 
+Nothing is sent to a relay when you open a repository until you agree: the first time, Sattest asks
+whether to look up bounties for that repository (relays see the repository's anonymous id and your
+IP address). The answer is remembered per workspace.
+
 Relays can drop or withhold events but can't forge them, so use several independent ones.
 Sattest re-broadcasts your own events, and retries any it couldn't publish, each time it starts.
 
@@ -100,6 +104,7 @@ Sattest re-broadcasts your own events, and retries any it couldn't publish, each
 ### Claim a Bounty
 
 - Right-click a test with a bounty → **Claim Bounty**
+- The claim picker shows who posted the bounty, and whether that key is in your `sattest.trustedCreators`. Anyone can post a bounty, and your payout address is readable by whoever did
 - Paste your LNURL or Lightning address (e.g., `alice@primal.net`). It is encrypted so only the bounty creator can read it
 - Your claim is signed with your Nostr key and published to the bounty relays for the creator to review
 - Choose how the creator will know the work is yours:
@@ -128,7 +133,7 @@ Sattest re-broadcasts your own events, and retries any it couldn't publish, each
 
 ### Connect Nostr
 
-- Press `Ctrl+Alt+N` (`Cmd+Alt+N` on Mac) to connect your Nostr identity
+- Run **Sattest Nostr: Connect Nostr** to connect your Nostr identity (bind it to a key in Keyboard Shortcuts if you use it often)
 - Your signer signs every bounty and claim event, and decrypts payout addresses sent to you
 
 ### Settings

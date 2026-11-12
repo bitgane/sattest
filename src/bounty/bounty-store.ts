@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
+import { showError, showInfo, showWarning } from '../util/notify.js';
 import type { Event, EventTemplate } from 'nostr-tools/pure';
-import { decode as nip19Decode } from 'nostr-tools/nip19';
 import {
   BOUNTY_KIND,
   BountyEventStatus,
@@ -8,6 +8,7 @@ import {
   MIN_CLAIM_POW,
   sattestAccountPubkey,
   TAG,
+  toPubkeySet,
   parseCoordinate,
 } from '../api/nostr-protocol.js';
 import {
@@ -22,7 +23,8 @@ import {
   newBountyId,
   parseClaimEvent,
 } from './bounty-events.js';
-import { BountyInfo, BountyPayout, ClaimInfo } from './bounty.types.js';
+import { BountyInfo, BountyPayout, ClaimInfo, NeedsConfirmation } from './bounty.types.js';
+export { isNeedsConfirmation } from './bounty.types.js';
 import {
   describeRepoIdentityFailure,
   getRepoIdentity,
@@ -60,7 +62,11 @@ import { SignerCancelledError } from '../api/signer-errors.js';
 export interface StoreDeps {
   relays: RelayClient;
   identity: () => Promise<RepoIdentity | undefined>;
-  sign: (template: EventTemplate, operation: string) => Promise<Event>;
+  sign: (
+    template: EventTemplate,
+    operation: string,
+    opts?: { interactiveReauth?: boolean }
+  ) => Promise<Event>;
   decrypt: (sender: string, ciphertext: string, operation: string) => Promise<string>;
   openWallet: () => Promise<PayoutWallet | undefined>;
   journalStore: KeyValueStore;
@@ -74,13 +80,13 @@ export interface StoreDeps {
   sattestPubkey?: string;
 }
 
-/** Result shapes the approve command already understands. */
+/** Result shapes the approve command understands. */
 export type ApproveClaimResult =
   | BountyInfo
   | 'already-approved'
   | 'in-progress'
   | 'outcome-unknown'
-  | 'needs-confirmation'
+  | NeedsConfirmation
   | 'claimant-changed'
   | null;
 
@@ -106,19 +112,42 @@ const FETCH_ERROR_TOAST_COOLDOWN_MS = 10_000;
 // repository stops warning and a new problem is still reported.
 let lastIdentityWarning: string | undefined;
 
-/** Reset once-per-session notices. Test-only. */
-export function _resetNoticesForTests(): void {
-  lastFetchErrorToastAt = 0;
-  lastIdentityWarning = undefined;
-}
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/**
+ * A remote signer returns whatever it likes; `signEvent` only checks that the
+ * result is validly signed. Refuse one that isn't the event we asked for, or
+ * isn't signed by the key that must sign it.
+ */
+export function assertSignedAsRequested(
+  template: EventTemplate,
+  event: Event,
+  expectedPubkey?: string
+): void {
+  const same =
+    event.kind === template.kind &&
+    event.created_at === template.created_at &&
+    event.content === template.content &&
+    JSON.stringify(event.tags) === JSON.stringify(template.tags);
+  if (!same) {
+    throw new Error('Your Nostr signer returned a different event than the one Sattest asked it to sign.');
+  }
+  if (expectedPubkey && event.pubkey !== expectedPubkey) {
+    throw new Error(
+      'Your Nostr signer signed with a different key than the one this action needs. ' +
+        'Reconnect Nostr with the identity that owns this bounty or claim.'
+    );
+  }
+}
+
 export class BountyStore {
   /** Decrypted content + newest event per bounty coordinate. */
   private readonly cache = new Map<string, CachedBounty>();
+  /** Payout operations running in this extension host, by bounty coordinate. */
+  private readonly payoutsInFlight = new Set<string>();
   private readonly journal: PayoutJournal;
 
   constructor(private readonly deps: StoreDeps) {
@@ -129,19 +158,33 @@ export class BountyStore {
     return this.deps.workspaceRoot?.() ?? '';
   }
 
-  /** Repo-relative test id → the absolute form the Test Controller uses. */
+  /**
+   * Repo-relative test id → the absolute form the Test Controller uses.
+   *
+   * Stored ids always use `/`; the file part is converted to this platform's
+   * separator so a bounty created on Windows shows up on macOS and back.
+   */
   private toLocalTestId(testId: string): string {
     const root = this.root();
     if (!root) {
       return testId;
     }
-    return testId.startsWith('/') ? root + testId : `${root}/${testId}`;
+    const hash = testId.indexOf('#');
+    const file = hash === -1 ? testId : testId.slice(0, hash);
+    const name = hash === -1 ? '' : testId.slice(hash);
+    const sep = root.includes('\\') && !root.includes('/') ? '\\' : '/';
+    const relative = file.replace(/[\\/]/g, sep);
+    return (relative.startsWith(sep) ? root + relative : `${root}${sep}${relative}`) + name;
   }
 
-  /** Absolute test id → the repo-relative form stored in events. */
+  /** Absolute test id → the repo-relative, `/`-separated form stored in events. */
   private toStoredTestId(testId: string): string {
     const root = this.root();
-    return root && testId.startsWith(root) ? testId.slice(root.length) : testId;
+    const relative = root && testId.startsWith(root) ? testId.slice(root.length) : testId;
+    const hash = relative.indexOf('#');
+    return hash === -1
+      ? relative.replace(/\\/g, '/')
+      : relative.slice(0, hash).replace(/\\/g, '/') + relative.slice(hash);
   }
 
   private async requireIdentity(): Promise<RepoIdentity> {
@@ -214,7 +257,7 @@ export class BountyStore {
       const now = Date.now();
       if (notifyOnError && now - lastFetchErrorToastAt > FETCH_ERROR_TOAST_COOLDOWN_MS) {
         lastFetchErrorToastAt = now;
-        vscode.window.showErrorMessage('Failed to load bounties from Nostr relays');
+        showError('Failed to load bounties from Nostr relays');
       }
       return [];
     }
@@ -251,7 +294,8 @@ export class BountyStore {
     bounty: BountyInfo,
     status: BountyEventStatus,
     payout: BountyPayout | undefined,
-    eventually: boolean
+    eventually: boolean,
+    interactive = true
   ): Promise<BountyInfo> {
     const identity = await this.requireIdentity();
     let cached = this.cache.get(bounty.coordinate);
@@ -271,7 +315,12 @@ export class BountyStore {
       payout,
       previousCreatedAt: Math.max(cached.event.created_at, bounty.eventCreatedAt),
     });
-    const event = await this.deps.sign(template, `bounty ${status} update`);
+    const event = await this.deps.sign(template, `bounty ${status} update`, {
+      interactiveReauth: interactive,
+    });
+    // Only the creator's key can change a bounty; anything else would be
+    // ignored by every client and leave this one believing it published.
+    assertSignedAsRequested(template, event, bounty.creatorId);
     if (eventually) {
       await this.deps.relays.publishEventually(event);
     } else {
@@ -333,6 +382,7 @@ export class BountyStore {
       status: 'open',
     });
     const event = await this.deps.sign(template, 'bounty creation');
+    assertSignedAsRequested(template, event);
     await this.deps.relays.publish(event);
     const [created] = this.assemble(identity, [event]);
     return created;
@@ -365,6 +415,7 @@ export class BountyStore {
       this.deps.minClaimPow ?? MIN_CLAIM_POW
     );
     const event = await this.deps.sign(template, 'claim');
+    assertSignedAsRequested(template, event, opts.claimantPubkey);
     // A signer that rewrites the event would throw the proof of work away.
     const parsed = parseClaimEvent(event, { minPow: this.deps.minClaimPow ?? MIN_CLAIM_POW });
     if (!parsed) {
@@ -404,14 +455,21 @@ export class BountyStore {
     }
   }
 
-  private payoutDeps(): PayoutDeps {
+  /** `interactive` false for background work: never opens the pairing panel. */
+  private payoutDeps(interactive = true): PayoutDeps {
     return {
       journal: this.journal,
       openWallet: this.deps.openWallet,
       refetchBounty: (b) => this.refetch(b),
-      publishStatus: (b, status, payout) => this.publishVersion(b, status, payout, false),
+      publishStatus: (b, status, payout) =>
+        this.publishVersion(b, status, payout, false, interactive),
       publishStatusEventually: (b, status, payout) =>
-        this.publishVersion(b, status, payout, true).catch(() => b),
+        this.publishVersion(b, status, payout, true, interactive).catch((err) => {
+          // Not signed, so not queued either. The journal still records the
+          // outcome, and the next activation sweep publishes it again.
+          console.warn(`[payout] could not publish the ${status} status yet:`, err);
+          return b;
+        }),
       decryptLnurl: (claim) =>
         decryptClaimLnurl(claim, (sender, ct) =>
           this.deps.decrypt(sender, ct, 'reading the claim\'s payout address')
@@ -423,17 +481,46 @@ export class BountyStore {
     };
   }
 
-  /** Approve `claim` and pay it from the connected wallet. */
-  async approveClaim(bounty: BountyInfo, claim: ClaimInfo): Promise<ApproveClaimResult> {
+  /**
+   * Run one payout operation per bounty at a time in this extension host.
+   * Returns undefined when another is already running.
+   */
+  private async exclusive<T>(coordinate: string, work: () => Promise<T>): Promise<T | undefined> {
+    if (this.payoutsInFlight.has(coordinate)) {
+      return undefined;
+    }
+    this.payoutsInFlight.add(coordinate);
+    try {
+      return await work();
+    } finally {
+      this.payoutsInFlight.delete(coordinate);
+    }
+  }
+
+  /**
+   * Approve `claim` and pay it from the connected wallet. `expectedAmountSats`
+   * is the amount the creator confirmed; a bounty whose amount changed since
+   * is not paid.
+   */
+  async approveClaim(
+    bounty: BountyInfo,
+    claim: ClaimInfo,
+    expectedAmountSats: number = bounty.amountSats
+  ): Promise<ApproveClaimResult> {
     let outcome;
     try {
-      outcome = await approveAndPay(this.payoutDeps(), bounty, claim);
+      outcome = await this.exclusive(bounty.coordinate, () =>
+        approveAndPay(this.payoutDeps(), bounty, claim, expectedAmountSats)
+      );
     } catch (err) {
       if (err instanceof SignerCancelledError) {
         return null;
       }
-      vscode.window.showErrorMessage(`Failed to approve claim: ${errorText(err)}`);
+      showError(`Failed to approve claim: ${errorText(err)}`);
       return null;
+    }
+    if (!outcome) {
+      return 'in-progress';
     }
     switch (outcome.kind) {
       case 'paid':
@@ -442,16 +529,15 @@ export class BountyStore {
       case 'outcome-unknown':
         return outcome.kind;
       case 'in-progress':
-        vscode.window.showInformationMessage(outcome.detail);
+        showInfo(outcome.detail);
         return 'in-progress';
       case 'needs-confirmation':
-        console.warn('[approveClaim] needs confirmation:', outcome.detail);
-        return 'needs-confirmation';
+        return { needsConfirmation: true, detail: outcome.detail };
       case 'claimant-changed':
-        vscode.window.showWarningMessage(outcome.detail);
+        showWarning(outcome.detail);
         return 'claimant-changed';
       case 'error':
-        vscode.window.showErrorMessage(outcome.message);
+        showError(outcome.message);
         return null;
     }
   }
@@ -459,10 +545,17 @@ export class BountyStore {
   /** The creator's verdict on a payout no wallet can report on. */
   async resolveHeldClaim(bounty: BountyInfo, outcome: 'paid' | 'not-paid'): Promise<boolean> {
     try {
-      return await resolveHeldPayout(this.payoutDeps(), bounty, outcome);
+      const done = await this.exclusive(bounty.coordinate, () =>
+        resolveHeldPayout(this.payoutDeps(), bounty, outcome)
+      );
+      if (done === undefined) {
+        showInfo('A payout for this bounty is already running.');
+        return false;
+      }
+      return done;
     } catch (err) {
       if (!(err instanceof SignerCancelledError)) {
-        vscode.window.showErrorMessage(`Failed to resolve claim: ${errorText(err)}`);
+        showError(`Failed to resolve claim: ${errorText(err)}`);
       }
       return false;
     }
@@ -472,7 +565,7 @@ export class BountyStore {
   async deactivateBounty(bounty: BountyInfo): Promise<boolean> {
     const held = this.journal.get(bounty.coordinate);
     if (held && held.state !== 'paid') {
-      vscode.window.showWarningMessage(
+      showWarning(
         'This bounty has a payout in progress. Re-check it from the "Payout Processing" lens first.'
       );
       return false;
@@ -485,7 +578,7 @@ export class BountyStore {
       return true;
     } catch (err) {
       if (!(err instanceof SignerCancelledError)) {
-        vscode.window.showErrorMessage(`Failed to remove bounty: ${errorText(err)}`);
+        showError(`Failed to remove bounty: ${errorText(err)}`);
       }
       return false;
     }
@@ -515,6 +608,7 @@ export class BountyStore {
     });
     try {
       const event = await this.deps.sign(template, 'public announcement');
+      assertSignedAsRequested(template, event);
       await this.deps.relays.publish(event);
       return true;
     } catch (err) {
@@ -540,7 +634,7 @@ export class BountyStore {
   async housekeeping(userPubkey: string | undefined): Promise<void> {
     try {
       await this.deps.relays.flushOutbox();
-      await sweepJournal(this.payoutDeps(), (coordinate) => this.refetch({ coordinate }));
+      await sweepJournal(this.payoutDeps(false), (coordinate) => this.refetch({ coordinate }));
       if (userPubkey) {
         const identity = await this.deps.identity();
         if (identity) {
@@ -569,22 +663,7 @@ export function rankBounties(
   me: string | undefined,
   trusted: string[]
 ): BountyInfo[] {
-  const trustedHex = new Set(
-    trusted
-      .map((t) => {
-        const v = t.trim();
-        if (/^[0-9a-f]{64}$/i.test(v)) {
-          return v.toLowerCase();
-        }
-        try {
-          const decoded = nip19Decode(v);
-          return decoded.type === 'npub' ? (decoded.data as string) : undefined;
-        } catch {
-          return undefined;
-        }
-      })
-      .filter((v): v is string => !!v)
-  );
+  const trustedHex = toPubkeySet(trusted);
   const rank = (b: BountyInfo) => (b.creatorId === me ? 0 : trustedHex.has(b.creatorId) ? 1 : 2);
   return [...bounties].sort(
     (a, b) => rank(a) - rank(b) || b.eventCreatedAt - a.eventCreatedAt
@@ -612,14 +691,14 @@ export function initBountyStore(opts: {
         const message = describeRepoIdentityFailure(r.reason, r.detail);
         if (message !== lastIdentityWarning) {
           lastIdentityWarning = message;
-          vscode.window.showInformationMessage(message);
+          showInfo(message);
         }
         return undefined;
       }
       lastIdentityWarning = undefined;
       return r;
     },
-    sign: (t, op) => signUserEvent(t, op),
+    sign: (t, op, o) => signUserEvent(t, op, o),
     decrypt: (sender, ct, op) => decryptForUser(sender, ct, op),
     openWallet: async () => {
       const uri = await opts.getNwcUri();
@@ -631,10 +710,6 @@ export function initBountyStore(opts: {
   return store;
 }
 
-/** Install a store directly. Test-only. */
-export function _setBountyStoreForTests(s: BountyStore | undefined): void {
-  store = s;
-}
 
 export function disposeBountyStore(): void {
   relayClient?.close();
@@ -656,7 +731,8 @@ export const createBounty = (i: Parameters<BountyStore['createBounty']>[0]) =>
 export const claimBounty = (...a: Parameters<BountyStore['claimBounty']>) =>
   requireStore().claimBounty(...a);
 export const getPendingClaims = (b: BountyInfo) => requireStore().getPendingClaims(b);
-export const approveClaim = (b: BountyInfo, c: ClaimInfo) => requireStore().approveClaim(b, c);
+export const approveClaim = (b: BountyInfo, c: ClaimInfo, expectedAmountSats?: number) =>
+  requireStore().approveClaim(b, c, expectedAmountSats);
 export const readClaimPayoutAddress = (c: ClaimInfo) =>
   store ? store.readClaimPayoutAddress(c) : Promise.resolve(undefined);
 export const resolveHeldClaim = (b: BountyInfo, o: 'paid' | 'not-paid') =>

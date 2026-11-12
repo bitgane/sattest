@@ -1,10 +1,10 @@
 import * as vscode from 'vscode';
 import { getLnurlLimits } from './bounty-store.js';
+import { parsePayoutAddress } from '../lightning/lnurl-pay.js';
 
-// Disallows leading/trailing dots, consecutive dots, etc. Same regex the claim
-// flow historically used — kept identical so validation is stable across the
-// claim & refund entry points.
-const LN_ADDRESS_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+
+/** Pause in typing before an address's limits are looked up. */
+const LIMITS_LOOKUP_DEBOUNCE_MS = 400;
 
 export interface PromptForLnurlOptions {
   /**
@@ -38,22 +38,35 @@ export async function promptForLnurl(
   // Cache resolved limits per trimmed value. `undefined` = not yet fetched;
   // `null` = fetched but unresolved (fail open).
   const limitsCache = new Map<string, { minSendable: number; maxSendable: number } | null>();
+  let latestValue: string | undefined;
 
   const raw = await vscode.window.showInputBox({
     title,
     prompt,
     validateInput: async (v) => {
-      const value = v.trim();
+      let value: string;
       // 1. Format gate (synchronous — no network for malformed/partial input).
-      if (!value.startsWith('lnurl') && !LN_ADDRESS_REGEX.test(value)) {
+      try {
+        value = parsePayoutAddress(v);
+      } catch {
         return 'LNURL is not a valid format. Must start with lnurl... or formatted like guppie@primal.net';
       }
       if (amountSats === undefined) {
         return null;
       }
 
-      // 2. Range check against the destination wallet's sendable bounds.
+      // 2. Range check against the destination wallet's sendable bounds —
+      //    once typing pauses. Each keystroke of "alice@getalby.com" is a
+      //    valid-looking address on its own ("…@getalby.co"), and querying
+      //    each would contact servers the user never meant to name.
+      latestValue = value;
       let limits = limitsCache.get(value);
+      if (limits === undefined) {
+        await new Promise((r) => setTimeout(r, LIMITS_LOOKUP_DEBOUNCE_MS));
+        if (latestValue !== value) {
+          return null; // superseded by a newer keystroke; VS Code shows that one's result
+        }
+      }
       if (limits === undefined) {
         limits = await getLnurlLimits(value);
         limitsCache.set(value, limits);
@@ -74,5 +87,8 @@ export async function promptForLnurl(
       return null;
     },
   });
-  return raw?.trim() || undefined;
+  if (!raw?.trim()) {
+    return undefined;
+  }
+  return parsePayoutAddress(raw);
 }

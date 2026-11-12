@@ -8,6 +8,7 @@ import {
   claimStatusPending,
 } from './bounty.types.js';
 import { buildTestItemIndex, findTestItemById, testIdFilePath } from '../test/test-item.util.js';
+import { shortNpub } from '../api/nostr-protocol.js';
 
 /** POSIX ("/a/b") or Windows ("C:\\a\\b") absolute path, as `Uri.fsPath` yields. */
 function isAbsolutePathLike(value: string): boolean {
@@ -59,11 +60,16 @@ export class BountyCodeLensProvider implements vscode.CodeLensProvider, vscode.D
   public _onDidChangeCodeLenses = new vscode.EventEmitter<void>();
   public onDidChangeCodeLenses: vscode.Event<void> = this._onDidChangeCodeLenses.event;
 
+  /** Whether a creator key is one the user listed as trusted. */
+  private readonly isTrusted: (pubkey: string) => boolean;
+
   constructor(
     bounties: Map<string, BountyInfo>,
     onBountiesChangedEmitter: vscode.EventEmitter<void>,
-    userNostrPubkey: string | undefined
+    userNostrPubkey: string | undefined,
+    isTrusted: (pubkey: string) => boolean = () => false
   ) {
+    this.isTrusted = isTrusted;
     this.bounties = bounties;
     this.onBountiesChangedEmitter = onBountiesChangedEmitter;
     this.userNostrPubkey = userNostrPubkey;
@@ -93,6 +99,16 @@ export class BountyCodeLensProvider implements vscode.CodeLensProvider, vscode.D
     }
     this.userNostrPubkey = pubkey;
     this._onDidChangeCodeLenses.fire();
+  }
+
+  /** Who posted a bounty, for tooltips: you, a trusted creator, or an unknown key. */
+  private creatorNote(creatorId: string): string {
+    if (this.userNostrPubkey && creatorId === this.userNostrPubkey) {
+      return 'Posted by you.';
+    }
+    return this.isTrusted(creatorId)
+      ? `Posted by ${shortNpub(creatorId)}, one of your trusted creators.`
+      : `Posted by ${shortNpub(creatorId)}, not in your sattest.trustedCreators setting.`;
   }
 
   provideCodeLenses(
@@ -144,7 +160,17 @@ export class BountyCodeLensProvider implements vscode.CodeLensProvider, vscode.D
       let title = '';
       let command = '';
       let tooltip = '';
-      const claimStatus = aggregateClaimStatus(bounty.claims);
+      const isCreator = !!this.userNostrPubkey && bounty.creatorId === this.userNostrPubkey;
+      const hasOwnClaim =
+        !!this.userNostrPubkey &&
+        bounty.claims.some((c) => c.claimantPubkey === this.userNostrPubkey);
+      let claimStatus = aggregateClaimStatus(bounty.claims);
+      // Claims are free to file, so someone else's pending claim must not
+      // hide "Claimable" from everyone else: anyone may claim an open bounty,
+      // and the creator chooses whom to pay.
+      if (claimStatus === claimStatusPending && !isCreator && !hasOwnClaim && bounty.status === 'open') {
+        claimStatus = undefined;
+      }
       if (claimStatus === claimStatusPending) {
         title = `💰 Claim Pending (${bounty.amountSats} sats)`;
         // No action wired up — the lens is purely informational here. The
@@ -165,8 +191,6 @@ export class BountyCodeLensProvider implements vscode.CodeLensProvider, vscode.D
         // in: clicking asks their wallet what actually happened (Sattest
         // reconciles before it will pay anything), which is the only route out
         // of a held claim.
-        const isCreator =
-          !!this.userNostrPubkey && bounty.creatorId === this.userNostrPubkey;
         title = `💸 Payout Processing (${bounty.amountSats} sats)`;
         command = isCreator ? 'sattest.approveClaim' : '';
         tooltip = isCreator
@@ -177,7 +201,9 @@ export class BountyCodeLensProvider implements vscode.CodeLensProvider, vscode.D
       } else if (bounty.status === 'open') {
         title = `💰 Open Bounty – Claimable (${bounty.amountSats} sats)`;
         command = 'sattest.claimBounty';
-        tooltip = 'Click to claim this bounty — the creator pays you from their own wallet when they approve';
+        tooltip =
+          'Click to claim this bounty — the creator pays you from their own wallet when they approve.\n' +
+          this.creatorNote(bounty.creatorId);
       } else {
         continue;
       }

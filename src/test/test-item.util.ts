@@ -35,30 +35,34 @@ function readRepoSlug(): Promise<string | undefined> {
   });
 }
 
+/**
+ * `owner/repo` from a remote URL, or '' when there isn't one.
+ *
+ * The slug goes into bounty content and public announcements, so it is taken
+ * from the URL's *path* only — never the user-info or host, which can hold an
+ * access token (`https://user:TOKEN@host/repo`) — and must look like a plain
+ * `owner/repo`.
+ */
 export function parseRepoSlug(remoteUrl: string): string {
-  // SSH: git@github.com:owner/repo.git
-  const sshMatch = remoteUrl.match(/[:\/]([^/]+\/[^/]+?)(?:\.git)?$/);
-  if (sshMatch) {
-    return sshMatch[1];
+  const raw = remoteUrl.trim();
+  let path: string;
+  // scp-like SSH: git@github.com:owner/repo.git
+  const scp = /^[^@/\s]+@[^:/\s]+:(.+)$/.exec(raw);
+  if (scp && !raw.includes('://')) {
+    path = scp[1];
+  } else {
+    try {
+      path = new URL(raw).pathname;
+    } catch {
+      return '';
+    }
   }
-  return '';
-}
-
-export function getLocalTestIds(): string[] {
-  const ids: string[] = [];
-  const rootPath = workspaceRoot();
-
-  myTestController.items.forEach((fileItem) => {
-    fileItem.children.forEach((testItem) => {
-      let id = testItem.id;
-      if (rootPath && id.startsWith(rootPath)) {
-        id = id.slice(rootPath.length);
-      }
-      ids.push(id);
-    });
-  });
-
-  return ids;
+  const parts = path.replace(/\.git\/?$/, '').split('/').filter(Boolean);
+  if (parts.length < 2) {
+    return '';
+  }
+  const slug = parts.slice(-2).join('/');
+  return /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(slug) ? slug : '';
 }
 
 /**

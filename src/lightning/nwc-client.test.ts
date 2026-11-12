@@ -11,7 +11,6 @@ import {
   parseNwcUri,
   preimageMatches,
   summarizeNwcUri,
-  walletPubkeyFromNwcUri,
 } from './nwc-client.js';
 import { FakeWallet, MemoryPool, makePaymentPair } from '../testing/memory-relay.js';
 
@@ -39,7 +38,7 @@ describe('connection strings', () => {
       secret: SECRET,
       lud16: 'me@example.com',
     });
-    expect(walletPubkeyFromNwcUri(URI)).toBe(WALLET);
+    expect(parseNwcUri(URI).walletPubkey).toBe(WALLET);
   });
 
   it('summarizes without ever exposing the secret', () => {
@@ -155,6 +154,22 @@ describe('NwcClient against a wallet service', () => {
     const err = await client.payInvoice(invoiceFor(21).bolt11, 21).catch((e) => e);
     expect(err.outcome).toBe('failed');
     expect(wallet.requests).toHaveLength(0);
+  });
+
+  it('reports a wallet relay it cannot connect to as failed, not unknown', async () => {
+    await client.getInfo();
+    pool.unreachable = true;
+    const err = await client.payInvoice(invoiceFor(21).bolt11, 21, 50).catch((e) => e);
+    expect(err.outcome).toBe('failed');
+    expect(wallet.requests).toHaveLength(0);
+  });
+
+  it('marks every request with a NIP-40 expiration', async () => {
+    await client.payInvoice(invoiceFor(21).bolt11, 21).catch(() => undefined);
+    const request = pool.events.find((e) => e.kind === 23194)!;
+    const exp = Number(request.tags.find((t) => t[0] === 'expiration')?.[1]);
+    expect(exp).toBeGreaterThan(request.created_at);
+    expect(exp - request.created_at).toBeLessThanOrEqual(120);
   });
 
   it('looks up a payment that settled silently', async () => {

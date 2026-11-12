@@ -2,6 +2,8 @@ import type { Event } from 'nostr-tools/pure';
 import type { Filter } from 'nostr-tools/filter';
 import { SimplePool } from 'nostr-tools/pool';
 import type { KeyValueStore } from '../lightning/payout.js';
+import { ConnectingPool, publishToRelays } from './publish.js';
+import { isPublicRelayUrl } from './relay-url.js';
 
 /**
  * Talks to the bounty relays. Bounty state lives in signed events spread over
@@ -22,10 +24,11 @@ const PUBLISH_TIMEOUT_MS = 8_000;
 const QUERY_MAX_WAIT_MS = 4_000;
 const OUTBOX_KEY = 'sattest.relayOutbox';
 const OUTBOX_LIMIT = 200;
+/** Inbox relays taken from someone else's relay list, at most. */
+const MAX_INBOX_RELAYS = 3;
 
 /** The SimplePool operations used here (a fake implements them in tests). */
-export interface RelayPool {
-  publish(relays: string[], event: Event): Promise<string>[];
+export interface RelayPool extends ConnectingPool {
   querySync(relays: string[], filter: Filter, params?: { maxWait?: number }): Promise<Event[]>;
   subscribeMany(
     relays: string[],
@@ -38,32 +41,18 @@ export interface RelayPool {
 export interface PublishResult {
   accepted: string[];
   failed: string[];
+  /** Sent, but no verdict came back: the relay may hold the event. */
+  unknown: string[];
 }
 
 export class PublishError extends Error {
   constructor(public readonly result: PublishResult) {
-    super(
-      `No relay accepted the event (tried ${result.failed.length}: ${result.failed.join(', ') || 'none'})`
-    );
+    // Relay URLs are deliberately left out of the message: some come from
+    // another user's relay list, and this message is shown in a notification.
+    const tried = result.failed.length + result.unknown.length;
+    super(`No Nostr relay accepted the event (tried ${tried}). Check your connection and try again.`);
     this.name = 'PublishError';
   }
-}
-
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('timeout')), ms);
-    (timer as { unref?: () => void }).unref?.();
-    promise.then(
-      (v) => {
-        clearTimeout(timer);
-        resolve(v);
-      },
-      (e) => {
-        clearTimeout(timer);
-        reject(e);
-      }
-    );
-  });
 }
 
 export class RelayClient {
@@ -76,11 +65,14 @@ export class RelayClient {
     opts: { pool?: RelayPool; store?: KeyValueStore } = {}
   ) {
     this.ownsPool = !opts.pool;
-    this.pool = opts.pool ?? (new SimplePool() as unknown as RelayPool);
+    // Reconnect dropped relays, so the live subscription survives a network
+    // blip instead of silently going quiet until the next reload.
+    this.pool = opts.pool ?? (new SimplePool({ enableReconnect: true }) as unknown as RelayPool);
     this.store = opts.store;
   }
 
   private readonly store: KeyValueStore | undefined;
+  private flushing: Promise<number> | undefined;
 
   private targets(extra: string[] = []): string[] {
     const list = Array.from(new Set([...this.relays(), ...extra]));
@@ -88,22 +80,25 @@ export class RelayClient {
     return list;
   }
 
-  /** Publish to every relay. Rejects with PublishError when none accepted. */
+  /**
+   * Publish to every relay. Rejects with PublishError unless at least one
+   * relay explicitly accepted it (an unreachable relay never counts).
+   */
   async publish(event: Event, extraRelays: string[] = []): Promise<PublishResult> {
     const relays = this.targets(extraRelays);
-    let attempts: Promise<string>[];
-    try {
-      attempts = this.pool.publish(relays, event);
-    } catch {
-      attempts = relays.map(() => Promise.reject(new Error('publish failed')));
+    const outcomes = await publishToRelays(this.pool, relays, event, {
+      publishTimeoutMs: PUBLISH_TIMEOUT_MS,
+    });
+    const result: PublishResult = { accepted: [], failed: [], unknown: [] };
+    for (const o of outcomes) {
+      if (o.outcome === 'accepted') {
+        result.accepted.push(o.relay);
+      } else if (o.outcome === 'unknown') {
+        result.unknown.push(o.relay);
+      } else {
+        result.failed.push(o.relay);
+      }
     }
-    const settled = await Promise.allSettled(
-      attempts.map((p) => withTimeout(p, PUBLISH_TIMEOUT_MS))
-    );
-    const result: PublishResult = { accepted: [], failed: [] };
-    settled.forEach((s, i) =>
-      (s.status === 'fulfilled' ? result.accepted : result.failed).push(relays[i] ?? `relay ${i}`)
-    );
     if (result.accepted.length === 0) {
       throw new PublishError(result);
     }
@@ -118,6 +113,10 @@ export class RelayClient {
   async publishEventually(event: Event, extraRelays: string[] = []): Promise<boolean> {
     try {
       await this.publish(event, extraRelays);
+      // The network is evidently reachable again; send anything still queued.
+      if (this.outbox().length > 0) {
+        void this.flushOutbox().catch(() => undefined);
+      }
       return true;
     } catch {
       await this.enqueue(event);
@@ -154,8 +153,8 @@ export class RelayClient {
       return latest.tags
         .filter((t) => t[0] === 'r' && (t[2] === undefined || t[2] === 'read'))
         .map((t) => t[1])
-        .filter((u) => typeof u === 'string' && /^wss:\/\//i.test(u))
-        .slice(0, 4);
+        .filter(isPublicRelayUrl)
+        .slice(0, MAX_INBOX_RELAYS);
     } catch {
       return [];
     }
@@ -174,21 +173,38 @@ export class RelayClient {
     await this.store.update(OUTBOX_KEY, queue.slice(-OUTBOX_LIMIT));
   }
 
-  /** Retry queued events. Returns how many are still queued. */
+  /**
+   * Retry queued events. Returns how many are still queued.
+   *
+   * Events queued while the flush runs are kept: the outbox is re-read at the
+   * end and only the events that went out are removed.
+   */
   async flushOutbox(): Promise<number> {
     if (!this.store) {
       return 0;
     }
-    const remaining: Event[] = [];
-    for (const event of this.outbox()) {
-      try {
-        await this.publish(event);
-      } catch {
-        remaining.push(event);
-      }
+    if (this.flushing) {
+      return this.flushing;
     }
-    await this.store.update(OUTBOX_KEY, remaining);
-    return remaining.length;
+    this.flushing = (async () => {
+      const sent = new Set<string>();
+      for (const event of this.outbox()) {
+        try {
+          await this.publish(event);
+          sent.add(event.id);
+        } catch {
+          /* stays queued */
+        }
+      }
+      const remaining = this.outbox().filter((e) => !sent.has(e.id));
+      await this.store!.update(OUTBOX_KEY, remaining);
+      return remaining.length;
+    })();
+    try {
+      return await this.flushing;
+    } finally {
+      this.flushing = undefined;
+    }
   }
 
   /** Re-send already-signed events (no signer needed). Best effort, never throws. */

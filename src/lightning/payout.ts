@@ -1,7 +1,8 @@
 import type { BountyInfo, BountyPayout, ClaimInfo } from '../bounty/bounty.types.js';
 import type { BountyEventStatus } from '../api/nostr-protocol.js';
 import { RESOLUTION_CREATOR_CONFIRMED } from '../api/nostr-protocol.js';
-import { decodeInvoice } from './bolt11.js';
+import { randomUUID } from 'crypto';
+import { decodeInvoice, invoiceIsLive } from './bolt11.js';
 import type { NwcPaymentLookup } from './nwc-client.js';
 import { NwcPayoutError, NwcWalletError, describeWalletRefusal } from './nwc-client.js';
 
@@ -32,9 +33,27 @@ export const PAYOUT_JOURNAL_KEY = 'sattest.payoutJournal';
  * - `locking`: journal written, `approving` status not yet confirmed on any
  *   relay. The wallet has NOT been asked to pay.
  * - `approving`: the wallet has been (or is about to be) asked to pay.
+ * - `releasing`: the wallet provably did not pay; the public `open` status
+ *   that releases the claim hasn't reached a relay yet.
  * - `paid`: settled; kept for a while as a record.
  */
-export type JournalState = 'locking' | 'approving' | 'paid';
+export type JournalState = 'locking' | 'approving' | 'releasing' | 'paid';
+
+/**
+ * Identifies this extension host. Every VS Code window runs its own, and they
+ * share one globalState, so a journal entry records which one wrote it.
+ */
+export const PROCESS_OWNER_ID = randomUUID();
+
+/**
+ * How long a `locking` entry written by another window is presumed alive. Its
+ * owner may be about to publish `approving` and pay, so dropping the entry
+ * early would let this window start a second payment for the same bounty.
+ */
+export const LOCK_LEASE_MS = 5 * 60_000;
+
+/** Invoices valid for longer than this are refused: a held payout must be able to expire. */
+export const MAX_INVOICE_EXPIRY_SECONDS = 24 * 60 * 60;
 
 export interface JournalEntry {
   bountyCoordinate: string;
@@ -48,6 +67,10 @@ export interface JournalEntry {
   state: JournalState;
   startedAt: number;
   preimage?: string;
+  /** Extension host that wrote the entry (see PROCESS_OWNER_ID). */
+  owner?: string;
+  /** Unix seconds after which the invoice can no longer be paid. */
+  invoiceExpiresAt?: number;
 }
 
 /** Persistent key-value store — VS Code's `globalState` satisfies it. */
@@ -65,6 +88,21 @@ export class PayoutJournal {
 
   get(bountyCoordinate: string): JournalEntry | undefined {
     return this.all()[bountyCoordinate];
+  }
+
+  /**
+   * Write `entry` only if nothing is recorded for its bounty yet. The check and
+   * the in-memory write happen without an await in between, so two callers in
+   * this extension host can't both succeed.
+   */
+  async create(entry: JournalEntry): Promise<boolean> {
+    const all = this.all();
+    if (all[entry.bountyCoordinate]) {
+      return false;
+    }
+    all[entry.bountyCoordinate] = entry;
+    await this.store.update(PAYOUT_JOURNAL_KEY, all);
+    return true;
   }
 
   async put(entry: JournalEntry): Promise<void> {
@@ -119,6 +157,8 @@ export interface PayoutDeps {
   /** How long to wait for a competing device's `approving` to show up. */
   settleMs?: number;
   now?: () => number;
+  /** This extension host's id; defaults to PROCESS_OWNER_ID. */
+  ownerId?: string;
 }
 
 export type ApproveOutcome =
@@ -131,6 +171,29 @@ export type ApproveOutcome =
   | { kind: 'error'; message: string };
 
 const SETTLE_MS = 2_000;
+
+function nowMs(deps: PayoutDeps): number {
+  return deps.now?.() ?? Date.now();
+}
+
+function ownerOf(deps: PayoutDeps): string {
+  return deps.ownerId ?? PROCESS_OWNER_ID;
+}
+
+/** A `locking` entry another window may still be acting on. */
+function isLiveForeignLock(deps: PayoutDeps, entry: JournalEntry): boolean {
+  return (
+    entry.state === 'locking' &&
+    entry.owner !== undefined &&
+    entry.owner !== ownerOf(deps) &&
+    nowMs(deps) - entry.startedAt < LOCK_LEASE_MS
+  );
+}
+
+/** True once the held invoice can no longer be paid by anyone. */
+function invoiceHasExpired(deps: PayoutDeps, entry: JournalEntry): boolean {
+  return entry.invoiceExpiresAt !== undefined && nowMs(deps) / 1000 > entry.invoiceExpiresAt;
+}
 
 function payoutFrom(entry: JournalEntry, extra: Partial<BountyPayout> = {}): BountyPayout {
   return {
@@ -155,7 +218,17 @@ async function reconcile(
     await finalizePaid(deps, bounty, entry, entry.preimage ?? 'unknown-preimage');
     return 'settled';
   }
+  if (entry.state === 'releasing') {
+    // The wallet provably didn't pay; finish publishing the release.
+    return (await release(deps, bounty, entry)) ? 'released' : releasePending();
+  }
   if (entry.state === 'locking') {
+    if (isLiveForeignLock(deps, entry)) {
+      return {
+        kind: 'in-progress',
+        detail: 'Another VS Code window is starting a payout for this bounty right now.',
+      };
+    }
     // The `approving` status was never confirmed, so the wallet was never
     // asked to pay. Nothing to reconcile — just drop the stale lock.
     await deps.journal.remove(entry.bountyCoordinate);
@@ -189,8 +262,18 @@ async function reconcile(
       return 'settled';
     }
     if (lookup.state === 'failed') {
-      await release(deps, bounty, entry);
-      return 'released';
+      return (await release(deps, bounty, entry)) ? 'released' : releasePending();
+    }
+    if (lookup.state !== 'pending' && invoiceHasExpired(deps, entry)) {
+      // The invoice can't be paid any more, and the wallet can't say whether
+      // it was. Waiting longer changes nothing, so hand the call to the
+      // creator rather than holding the claim forever.
+      return {
+        kind: 'needs-confirmation',
+        detail:
+          "Your wallet can't report on this payment, and its invoice has expired, so it " +
+          'can no longer be paid.',
+      };
     }
     return {
       kind: 'in-progress',
@@ -226,11 +309,34 @@ async function finalizePaid(
   );
 }
 
-async function release(deps: PayoutDeps, bounty: BountyInfo, entry: JournalEntry): Promise<void> {
-  await deps.journal.remove(entry.bountyCoordinate);
-  if (bounty.status === 'approving') {
-    await deps.publishStatusEventually(bounty, 'open');
+function releasePending(): ApproveOutcome {
+  return {
+    kind: 'in-progress',
+    detail:
+      'The last payout attempt was not sent, but releasing the claim could not be published ' +
+      'to any relay yet. Try again when you are back online.',
+  };
+}
+
+/**
+ * Release a claim whose payment provably didn't happen. The journal moves to
+ * `releasing` first and is only removed once `open` reached a relay, so a
+ * failed publish is retried instead of leaving a public `approving` status
+ * this machine no longer has a record of. Returns whether it completed.
+ */
+async function release(deps: PayoutDeps, bounty: BountyInfo, entry: JournalEntry): Promise<boolean> {
+  if (bounty.status !== 'approving') {
+    await deps.journal.remove(entry.bountyCoordinate);
+    return true;
   }
+  await deps.journal.put({ ...entry, state: 'releasing' });
+  try {
+    await deps.publishStatus(bounty, 'open');
+  } catch {
+    return false;
+  }
+  await deps.journal.remove(entry.bountyCoordinate);
+  return true;
 }
 
 /**
@@ -240,7 +346,9 @@ async function release(deps: PayoutDeps, bounty: BountyInfo, entry: JournalEntry
 export async function approveAndPay(
   deps: PayoutDeps,
   bounty: BountyInfo,
-  claim: ClaimInfo
+  claim: ClaimInfo,
+  /** The amount the creator confirmed. Paying anything else is refused. */
+  expectedAmountSats: number = bounty.amountSats
 ): Promise<ApproveOutcome> {
   // 1. Work from the network's current view, not a cached listing.
   let fresh: BountyInfo | undefined;
@@ -279,7 +387,23 @@ export async function approveAndPay(
     if (result !== 'released') {
       return result;
     }
-    fresh = { ...fresh, status: 'open', payout: undefined };
+    // Work from what the relays now say, not from an assumed `open`.
+    fresh = await deps.refetchBounty(fresh).catch(() => undefined);
+    if (!fresh || fresh.status !== 'open') {
+      return {
+        kind: 'in-progress',
+        detail: 'The earlier payout attempt was released. Approve again in a moment.',
+      };
+    }
+  }
+
+  if (fresh.amountSats !== expectedAmountSats) {
+    return {
+      kind: 'claimant-changed',
+      detail:
+        `This bounty's amount changed to ${fresh.amountSats} sats after you reviewed it. ` +
+        'Review it again before paying.',
+    };
   }
 
   // 3. The claim must be exactly the one the creator reviewed. A newer version
@@ -301,10 +425,19 @@ export async function approveAndPay(
     let bolt11: string;
     let paymentHash: string;
     let lnurl: string;
+    let invoiceExpiresAt: number;
     try {
       lnurl = await deps.decryptLnurl(current);
       bolt11 = await deps.fetchInvoice(lnurl, fresh.amountSats * 1000, `bounty:${fresh.id}`);
-      paymentHash = decodeInvoice(bolt11).paymentHash;
+      const invoice = decodeInvoice(bolt11);
+      if (invoice.expirySeconds > MAX_INVOICE_EXPIRY_SECONDS) {
+        throw new Error('the invoice stays valid for more than a day, which Sattest refuses');
+      }
+      if (!invoiceIsLive(invoice, nowMs(deps) / 1000)) {
+        throw new Error('the invoice has already expired');
+      }
+      paymentHash = invoice.paymentHash;
+      invoiceExpiresAt = invoice.timestamp + invoice.expirySeconds;
     } catch (err) {
       return {
         kind: 'error',
@@ -324,12 +457,39 @@ export async function approveAndPay(
       paymentHash,
       walletPubkey: wallet.walletPubkey,
       state: 'locking',
-      startedAt: deps.now?.() ?? Date.now(),
+      startedAt: nowMs(deps),
+      owner: ownerOf(deps),
+      invoiceExpiresAt,
     };
 
     // 5. Take the lock: journal first, then the public `approving` status. If
-    //    no relay accepts it, nothing is paid.
-    await deps.journal.put(newEntry);
+    //    no relay accepts it, nothing is paid. Never overwrite an entry: one
+    //    that appeared while the invoice was fetched belongs to a concurrent
+    //    attempt (another window), which must be left alone.
+    if (!(await deps.journal.create(newEntry))) {
+      return {
+        kind: 'in-progress',
+        detail: 'Another payout for this bounty started while this one was being prepared.',
+      };
+    }
+    // The bounty must still be exactly the open version this approval started
+    // from. A newer version (another device's `approving`, or a `paid` it
+    // published) would otherwise be overwritten by ours.
+    const latest = await deps.refetchBounty(fresh).catch(() => undefined);
+    if (
+      !latest ||
+      latest.status !== 'open' ||
+      latest.eventId !== fresh.eventId ||
+      latest.eventCreatedAt !== fresh.eventCreatedAt
+    ) {
+      await deps.journal.remove(newEntry.bountyCoordinate);
+      return latest?.status === 'paid'
+        ? { kind: 'already-approved' }
+        : {
+            kind: 'in-progress',
+            detail: 'This bounty changed while the payout was being prepared. Nothing was paid.',
+          };
+    }
     let locked: BountyInfo;
     try {
       locked = await deps.publishStatus(fresh, 'approving', payoutFrom(newEntry));
@@ -345,15 +505,36 @@ export async function approveAndPay(
     await deps.journal.put({ ...newEntry, state: 'approving' });
 
     // 6. Another device of this creator may have raced us. The newest version
-    //    wins; if it isn't ours, stand down before any money moves.
+    //    wins. Pay only when the relays positively show OUR `approving` as the
+    //    newest version; anything else — another device's lock, a failed
+    //    re-read — stands down before any money moves.
     await deps.sleep(deps.settleMs ?? SETTLE_MS);
     const raced = await deps.refetchBounty(locked).catch(() => undefined);
-    if (raced && raced.payout?.paymentHash && raced.payout.paymentHash !== paymentHash) {
-      await deps.journal.remove(newEntry.bountyCoordinate);
-      return {
-        kind: 'in-progress',
-        detail: 'Another device started paying this bounty at the same moment.',
-      };
+    const ours = raced?.status === 'approving' && raced.payout?.paymentHash === paymentHash;
+    if (!ours) {
+      const approvingEntry: JournalEntry = { ...newEntry, state: 'approving' };
+      if (raced?.status === 'approving') {
+        // Another device's newer lock: it owns the payout now.
+        await deps.journal.remove(newEntry.bountyCoordinate);
+        return {
+          kind: 'in-progress',
+          detail: 'Another device started paying this bounty at the same moment.',
+        };
+      }
+      if (raced?.status === 'paid') {
+        await deps.journal.remove(newEntry.bountyCoordinate);
+        return { kind: 'already-approved' };
+      }
+      // Couldn't confirm the lock. Nothing was paid, so release it.
+      const released = await release(deps, locked, approvingEntry);
+      return released
+        ? {
+            kind: 'error',
+            message:
+              "Couldn't confirm the payout lock on the Nostr relays, so nothing was paid. " +
+              'Try again in a moment.',
+          }
+        : releasePending();
     }
 
     // 7. Pay.
@@ -362,6 +543,8 @@ export async function approveAndPay(
       ({ preimage } = await wallet.payInvoice(bolt11, fresh.amountSats));
     } catch (err) {
       if (err instanceof NwcPayoutError && err.outcome === 'failed') {
+        // Even if publishing the release fails here, the journal keeps it in
+        // `releasing` and the next approve finishes it.
         await release(deps, locked, { ...newEntry, state: 'approving' });
         const reason =
           err.cause instanceof NwcWalletError
@@ -440,17 +623,22 @@ export async function sweepJournal(
   deps: PayoutDeps,
   findBounty: (coordinate: string) => Promise<BountyInfo | undefined>
 ): Promise<void> {
-  const now = deps.now?.() ?? Date.now();
+  const now = nowMs(deps);
   for (const entry of Object.values(deps.journal.all())) {
     try {
-      if (entry.state === 'paid') {
-        if (now - entry.startedAt > PAID_RETENTION_MS) {
-          await deps.journal.remove(entry.bountyCoordinate);
-        }
+      if (entry.state === 'paid' && now - entry.startedAt > PAID_RETENTION_MS) {
+        await deps.journal.remove(entry.bountyCoordinate);
         continue;
       }
       const bounty = await findBounty(entry.bountyCoordinate);
       if (!bounty) {
+        continue;
+      }
+      if (entry.state === 'paid') {
+        // Money moved; make sure the receipt reached the relays too.
+        if (bounty.status !== 'paid') {
+          await finalizePaid(deps, bounty, entry, entry.preimage ?? 'unknown-preimage');
+        }
         continue;
       }
       await reconcile(deps, bounty, entry);

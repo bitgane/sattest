@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { showError, showInfo, showWarning } from '../../util/notify.js';
 import {
   BountyInfo,
   claimStatusApproved,
@@ -16,7 +17,7 @@ export const removeBountyCommand = (
 ) =>
   vscode.commands.registerCommand('sattest.removeBounty', async (test?: vscode.TestItem) => {
     if (!test) {
-      vscode.window.showErrorMessage('No test selected');
+      showError('No test selected');
       return;
     }
 
@@ -26,12 +27,12 @@ export const removeBountyCommand = (
     if (bounty?.creatorId) {
       const userNostrPubkey = await getNostrUserPubkey();
       if (bounty.creatorId !== userNostrPubkey) {
-        vscode.window.showErrorMessage('Not authorized to remove this bounty');
+        showError('Not authorized to remove this bounty');
         return;
       }
     }
     if (!bounty) {
-      vscode.window.showInformationMessage(`No bounty on test "${test.label}"`);
+      showInfo(`No bounty on test "${test.label}"`);
       return;
     }
 
@@ -44,7 +45,7 @@ export const removeBountyCommand = (
     // rendering once the bounty is inactive. Removing it now would strand the
     // payout, so send the creator to re-check it first.
     if (claimStatus === claimStatusApproving) {
-      vscode.window.showWarningMessage(
+      showWarning(
         `The ${bounty.amountSats} sats payout for "${test.label}" is still being confirmed, so ` +
           'this bounty can\'t be removed yet. Click its "Payout Processing" lens to re-check ' +
           'the payout with your wallet.'
@@ -73,7 +74,7 @@ export const removeBountyCommand = (
       confirmLabel = 'Remove and Cancel Claim';
     }
 
-    const confirm = await vscode.window.showWarningMessage(
+    const confirm = await showWarning(
       alreadyPaid
         ? `Remove this paid ${bounty.amountSats} sats bounty from "${test.label}"?`
         : `Remove ${bounty.amountSats} sats bounty from "${test.label}"?`,
@@ -101,15 +102,12 @@ export const removeBountyCommand = (
       // Fire event to refresh UI (CodeLens, Test Explorer, etc.)
       onBountiesChangedEmitter.fire();
 
-      // Optional: update context if needed
-      vscode.commands.executeCommand('setContext', 'testItemHasBounty', bounties.size > 0);
-
-      vscode.window.showInformationMessage(
+      showInfo(
         `Bounty removed from "${test.label}" (${bounty.amountSats} sats)`
       );
     } catch (error) {
       console.error('[removeBountyCommand] Error deactivating bounty:', error);
-      vscode.window.showErrorMessage(
+      showError(
         `Failed to deactivate bounty: ${error instanceof Error ? error.message : 'Unknown error'}`
       );
     }

@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { showError, showInfo, showWarning } from '../../util/notify.js';
 import { BountyInfo } from '../bounty.types.js';
 import { getRepoSlug, normalizedTestId } from '../../test/test-item.util.js';
 import { CustomTestItem } from '../../test/test-item-wrapper.js';
@@ -23,14 +24,17 @@ export const addBountyCommand = (
 
   return vscode.commands.registerCommand('sattest.addBounty', async (test: vscode.TestItem) => {
     if (!test) {
-      vscode.window.showErrorMessage('No test selected');
+      showError('No test selected');
       return;
     }
-    // Check if already has bounty
-    if (bounties.has(test.id)) {
-      const existing = bounties.get(test.id)!;
-      vscode.window.showWarningMessage(
-        `Test "${test.label}" already has ${existing.amountSats} sats bounty (created ${existing.createdAt})`
+    // Only your own bounty blocks a new one. Anyone can post a bounty on any
+    // test for free, so refusing whenever *some* bounty exists would let a
+    // stranger stop a maintainer from adding theirs.
+    const existing = bounties.get(test.id);
+    if (existing && existing.creatorId === (await getNostrUserPubkey())) {
+      showWarning(
+        `Test "${test.label}" already has your ${existing.amountSats} sats bounty ` +
+          `(created ${new Date(existing.createdAt).toLocaleDateString()})`
       );
       return;
     }
@@ -39,7 +43,7 @@ export const addBountyCommand = (
     // by its first commit. Check before asking anything else.
     const identity = await getRepoIdentity();
     if (!identity.ok) {
-      vscode.window.showErrorMessage(describeRepoIdentityFailure(identity.reason, identity.detail));
+      showError(describeRepoIdentityFailure(identity.reason, identity.detail));
       return;
     }
 
@@ -73,7 +77,7 @@ export const addBountyCommand = (
         userNostrPubkey = await getNostrUserPubkey();
       }
       if (!userNostrPubkey) {
-        vscode.window.showErrorMessage('Nostr reviewer not configured.');
+        showError('Nostr reviewer not configured.');
         return;
       }
 
@@ -128,7 +132,7 @@ export const addBountyCommand = (
             await vscode.commands.executeCommand('sattest.connectWallet');
             nwcStatus = await getNwcStatus();
             if (!nwcStatus.configured) {
-              vscode.window.showWarningMessage('No Lightning wallet connected — bounty not created.');
+              showWarning('No Lightning wallet connected — bounty not created.');
               return;
             }
           }
@@ -137,7 +141,7 @@ export const addBountyCommand = (
         await vscode.commands.executeCommand('sattest.connectWallet');
         nwcStatus = await getNwcStatus();
         if (!nwcStatus.configured) {
-          vscode.window.showWarningMessage(
+          showWarning(
             'A connected Lightning wallet is required to create a bounty. Run "Add Bounty" again after connecting your wallet.'
           );
           return;
@@ -194,13 +198,12 @@ export const addBountyCommand = (
 
       bounties.set(test.id, fullBounty);
       onBountiesChangedEmitter.fire();
-      vscode.commands.executeCommand('setContext', 'testItemHasBounty', true);
 
       if (announce) {
         await announceBounty(fullBounty, 'bounty');
       }
 
-      vscode.window.showInformationMessage(
+      showInfo(
         `✅ Bounty created: ${amountSats} sats for "${test.label}". ` +
           `Sats will move from your connected wallet when you approve a claim.`
       );
@@ -209,7 +212,7 @@ export const addBountyCommand = (
         return;
       }
       console.error('Error adding bounty:', error);
-      vscode.window.showErrorMessage(
+      showError(
         `Failed to create bounty: ${error instanceof Error ? error.message : 'Unknown error'}`
       );
     }

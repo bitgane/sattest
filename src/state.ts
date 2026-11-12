@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { isSafeRelayUrl } from './nostr/relay-url.js';
 
 // Internal reference – will be set in activate()
 let extensionContextRef: vscode.ExtensionContext | undefined;
@@ -67,26 +68,6 @@ export async function setNostrBunkerPointer(value: string): Promise<void> {
   await getContext().secrets.store(NOSTR_BUNKER_POINTER, value);
 }
 
-/** True for a relay URL we'll connect to: wss anywhere, ws only on localhost. */
-function isSafeRelayUrl(value: unknown): value is string {
-  if (typeof value !== 'string') {
-    return false;
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(value);
-  } catch {
-    return false;
-  }
-  if (parsed.protocol === 'wss:') {
-    return true;
-  }
-  if (parsed.protocol === 'ws:') {
-    const host = parsed.hostname;
-    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
-  }
-  return false;
-}
 
 // Nostr relays.
 //
@@ -180,7 +161,3 @@ export async function setNwcMeta(value: NwcMeta | undefined): Promise<void> {
   await getContext().globalState.update(NWC_META_KEY, value);
 }
 
-/** The extension's globalState — the payout journal and relay outbox live here. */
-export function getGlobalState(): vscode.Memento {
-  return getContext().globalState;
-}

@@ -1,9 +1,11 @@
 import * as vscode from 'vscode';
+import { showError, showInfo, showWarning } from '../../util/notify.js';
 import { getNostrUserPubkey } from '../../state.js';
 import {
   CLAIM_TRAILER_KEY,
   addClaimTrailerToHead,
   claimTrailerToken,
+  headAmendRisks,
   hasCommits,
   headHasClaimTrailer,
 } from '../../git/claim-trailer.js';
@@ -25,15 +27,15 @@ export async function tagLatestCommitForClaim(bountyId: string): Promise<void> {
     if (!pubkey) {
       return;
     }
-    if (!hasCommits()) {
-      vscode.window.showInformationMessage(
+    if (!(await hasCommits())) {
+      showInfo(
         `Add "${CLAIM_TRAILER_KEY}: ${claimTrailerToken(bountyId, pubkey)}" to the commit with ` +
           'your fix so the bounty creator can match it to your claim, or run ' +
           '"Sattest: Add Claim Trailer to Latest Commit" once you\'ve committed.'
       );
       return;
     }
-    if (headHasClaimTrailer(bountyId, pubkey)) {
+    if (await headHasClaimTrailer(bountyId, pubkey)) {
       return; // already tagged — nothing to do
     }
     await runAddClaimTrailer(bountyId, pubkey);
@@ -45,13 +47,31 @@ export async function tagLatestCommitForClaim(bountyId: string): Promise<void> {
 /** Amend HEAD with the claim trailer and report the outcome. Never throws. */
 export async function runAddClaimTrailer(bountyId: string, pubkey: string): Promise<void> {
   try {
-    const sha = addClaimTrailerToHead(bountyId, pubkey);
-    vscode.window.showInformationMessage(
+    // Amending rewrites HEAD. Say so first when that isn't a plain local
+    // commit of the user's own.
+    const risks = await headAmendRisks();
+    const concerns = [
+      risks.pushed ? 'it has already been pushed, so you will need to force-push' : '',
+      risks.merge ? 'it is a merge commit' : '',
+      risks.otherAuthor ? `it was written by ${risks.otherAuthor}, not you` : '',
+    ].filter(Boolean);
+    if (concerns.length > 0) {
+      const ok = await showWarning(
+        `Tag your latest commit anyway? ${concerns.join('; ')}.`,
+        { modal: true, detail: 'Only the commit message changes. Nothing you have staged is added.' },
+        'Tag it'
+      );
+      if (ok !== 'Tag it') {
+        return;
+      }
+    }
+    const sha = await addClaimTrailerToHead(bountyId, pubkey);
+    showInfo(
       `Commit ${sha.slice(0, 8)} tagged with your claim. Push it (force-push if you'd ` +
         'already pushed this commit) so the creator can verify it.'
     );
   } catch (err) {
-    vscode.window.showErrorMessage(
+    showError(
       `Couldn't tag the commit: ${err instanceof Error ? err.message : 'Unknown error'}. ` +
         `You can add "${CLAIM_TRAILER_KEY}: ${claimTrailerToken(bountyId, pubkey)}" to the ` +
         'commit message by hand.'

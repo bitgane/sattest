@@ -1,6 +1,7 @@
 import type { EventTemplate, VerifiedEvent } from 'nostr-tools';
 import { nip44DecryptWithStoredSigner, signWithStoredSigner } from './nostr.api.js';
 import {
+  NostrIdentityMissingError,
   SignerCancelledError,
   SignerTimeoutError,
   SignerUnresponsiveError,
@@ -46,7 +47,7 @@ async function reauth(): Promise<boolean> {
 }
 
 function isMissingIdentity(err: unknown): boolean {
-  return err instanceof Error && err.message.includes('Nostr authentication required');
+  return err instanceof NostrIdentityMissingError;
 }
 
 export interface SignerCallOptions {

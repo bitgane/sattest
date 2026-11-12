@@ -60,8 +60,10 @@ export const LANGUAGE_CONFIGS: LanguageTestConfig[] = [
     patterns: [
       {
         kind: 'line',
+        // Not preceded by a word character, `$` or `.`, so `emit('x')`,
+        // `git.commit('x')` and `split('/')` aren't mistaken for tests.
         regex:
-          /(?:it|test|describe)(?:\.(?:only|skip|concurrent|todo)|\.each\s*\([^)]*\))?\s*\(\s*['"`]([^'"`]+)['"`]/g,
+          /(?<![\w$.])(?:it|test|describe)(?:\.(?:only|skip|concurrent|todo)|\.each\s*\([^)]*\))?\s*\(\s*['"`]([^'"`]+)['"`]/g,
         nameGroup: 1,
       },
     ],
@@ -319,6 +321,13 @@ export interface TestMatch {
  * Find all test declarations in `content` based on the file extension.
  * Returns an empty array if the extension is unrecognised or no tests match.
  */
+/**
+ * Lines longer than this are skipped: no test declaration is that long, and
+ * minified or generated code would otherwise make the method regexes backtrack
+ * for seconds.
+ */
+const MAX_LINE_LENGTH = 1_000;
+
 export function findTestsInContent(content: string, filePath: string): TestMatch[] {
   const ext = filePath.split('.').pop() || '';
   const config = getConfigForExtension(ext);
@@ -326,7 +335,7 @@ export function findTestsInContent(content: string, filePath: string): TestMatch
     return [];
   }
 
-  const lines = content.split('\n');
+  const lines = content.split('\n').map((l) => (l.length > MAX_LINE_LENGTH ? '' : l));
   const matches: TestMatch[] = [];
 
   for (const pattern of config.patterns) {

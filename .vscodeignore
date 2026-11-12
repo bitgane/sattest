@@ -31,6 +31,10 @@ scripts/**
 docs/**
 coverage/**
 
+# nostr-tools lists typescript as an optional peer dependency; nothing loads it
+# at runtime, and it was 20 MB of the 25 MB package.
+node_modules/typescript/**
+
 # Not needed in the installed extension
 examples/**
 images/icon.svg

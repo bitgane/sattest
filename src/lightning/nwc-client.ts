@@ -1,4 +1,4 @@
-import { finalizeEvent, getPublicKey } from 'nostr-tools/pure';
+import { finalizeEvent } from 'nostr-tools/pure';
 import type { Event, EventTemplate } from 'nostr-tools/pure';
 import type { Filter } from 'nostr-tools/filter';
 import * as nip44 from 'nostr-tools/nip44';
@@ -7,6 +7,7 @@ import { SimplePool } from 'nostr-tools/pool';
 import { hexToBytes } from 'nostr-tools/utils';
 import { createHash } from 'crypto';
 import { decodeInvoice } from './bolt11.js';
+import { ConnectingPool, publishToRelays } from '../nostr/publish.js';
 
 /**
  * A minimal NIP-47 (Nostr Wallet Connect) client, run inside the extension.
@@ -28,10 +29,15 @@ export const PAY_INVOICE_REPLY_TIMEOUT_MS = 180_000;
 export const READ_REPLY_TIMEOUT_MS = 30_000;
 const INFO_LOOKUP_MAX_WAIT_MS = 5_000;
 const PUBLISH_TIMEOUT_MS = 10_000;
+/**
+ * NIP-40 expiration on every request: a wallet must not act on a request that
+ * reaches it after this, so a pay request delayed past our own timeout can't
+ * be executed long after we stopped waiting for it.
+ */
+const REQUEST_EXPIRATION_S = 60;
 
 /** The relay operations the client needs — a SimplePool, or a fake in tests. */
-export interface NwcPool {
-  publish(relays: string[], event: Event): Promise<string>[];
+export interface NwcPool extends ConnectingPool {
   subscribe(
     relays: string[],
     filter: Filter,
@@ -89,15 +95,6 @@ export function parseNwcUri(uri: string): NwcConnection {
     secret: secret.toLowerCase(),
     lud16: parsed.searchParams.get('lud16') ?? undefined,
   };
-}
-
-/** The wallet-service pubkey an NWC URI points at; undefined if unparseable. */
-export function walletPubkeyFromNwcUri(uri: string): string | undefined {
-  try {
-    return parseNwcUri(uri).walletPubkey;
-  } catch {
-    return undefined;
-  }
 }
 
 /**
@@ -354,10 +351,15 @@ export class NwcClient {
    */
   async request<T>(method: string, params: Record<string, unknown>, replyTimeoutMs: number): Promise<T> {
     const info = await this.getInfo();
+    const now = Math.floor(Date.now() / 1000);
     const template: EventTemplate = {
       kind: NWC_REQUEST_KIND,
-      created_at: Math.floor(Date.now() / 1000),
-      tags: [['p', this.connection.walletPubkey], ...(info.encryption === 'nip44_v2' ? [['encryption', 'nip44_v2']] : [])],
+      created_at: now,
+      tags: [
+        ['p', this.connection.walletPubkey],
+        ['expiration', String(now + REQUEST_EXPIRATION_S)],
+        ...(info.encryption === 'nip44_v2' ? [['encryption', 'nip44_v2']] : []),
+      ],
       content: await this.encrypt(JSON.stringify({ method, params })),
     };
     const event = finalizeEvent(template, this.secretBytes);
@@ -410,18 +412,16 @@ export class NwcClient {
         fn();
       };
 
-      const publishes = this.pool.publish(this.connection.relays, event).map((p) =>
-        Promise.race([
-          p,
-          new Promise<never>((_, rej) => {
-            const t = setTimeout(() => rej(new Error('publish timeout')), PUBLISH_TIMEOUT_MS);
-            // Never let this guard keep the process (or Jest) alive.
-            (t as { unref?: () => void }).unref?.();
-          }),
-        ])
-      );
-      Promise.allSettled(publishes).then((results) => {
-        if (!results.some((r) => r.status === 'fulfilled')) {
+      // Only a request no wallet relay could have received is a definite
+      // non-payment. A relay that took it, or that went quiet after it was
+      // sent, may have passed it on — so from then on the outcome is unknown.
+      void publishToRelays(this.pool, this.connection.relays, event, {
+        publishTimeoutMs: PUBLISH_TIMEOUT_MS,
+      }).then((outcomes) => {
+        const maybeDelivered = outcomes.some(
+          (o) => o.outcome === 'accepted' || o.outcome === 'unknown'
+        );
+        if (!maybeDelivered) {
           finish(() => reject(new NwcPublishError('No wallet relay accepted the request')));
           return;
         }
@@ -535,7 +535,3 @@ export class NwcClient {
   }
 }
 
-/** The client's own public key — distinct from the wallet's. Test helper. */
-export function nwcClientPubkey(uri: string): string {
-  return getPublicKey(hexToBytes(parseNwcUri(uri).secret));
-}

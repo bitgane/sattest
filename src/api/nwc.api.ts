@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { showError } from '../util/notify.js';
 import {
   clearNwcUri as clearStoredNwcUri,
   getNwcMeta,
@@ -26,12 +27,8 @@ export interface NwcStatus {
   updatedAt?: string | null;
 }
 
-/**
- * `'ok'` — saved; `'failed'` — invalid or unreachable (a message was shown).
- * `'auth-expired'` is kept in the type for the command's re-auth branch, but a
- * local save never needs a Nostr session, so it is never returned now.
- */
-export type SetNwcResult = 'ok' | 'auth-expired' | 'failed';
+/** `'ok'` — saved; `'failed'` — invalid or unreachable (a message was shown). */
+export type SetNwcResult = 'ok' | 'failed';
 
 /** Methods a wallet connection must allow for Sattest payouts to work safely. */
 const REQUIRED_METHODS = ['pay_invoice', 'lookup_invoice'];
@@ -51,7 +48,7 @@ export async function setNwcUri(
   try {
     walletPubkey = parseNwcUri(trimmed).walletPubkey;
   } catch (err) {
-    vscode.window.showErrorMessage(
+    showError(
       `Failed to connect wallet: ${err instanceof Error ? err.message : 'invalid connection string'}`
     );
     return 'failed';
@@ -65,7 +62,7 @@ export async function setNwcUri(
     const missing =
       info.methods.length > 0 ? REQUIRED_METHODS.filter((m) => !info.methods.includes(m)) : [];
     if (missing.length > 0) {
-      vscode.window.showErrorMessage(
+      showError(
         `This wallet connection doesn't allow ${missing.join(' and ')}. Create a connection ` +
           'that permits paying and looking up invoices, so Sattest can confirm every payout.'
       );
@@ -98,7 +95,7 @@ export async function clearNwcUri(): Promise<boolean> {
     return true;
   } catch (error) {
     console.error('[clearNwcUri] Error:', error);
-    vscode.window.showErrorMessage(
+    showError(
       `Failed to disconnect wallet: ${error instanceof Error ? error.message : 'Unknown error'}. ` +
         'You can also revoke this connection directly in your wallet app (Alby Hub, Coinos, …).'
     );

@@ -25,6 +25,10 @@ jest.mock('./bounty/bounty-store', () => {
   };
 });
 
+jest.mock('./git/repo-identity', () => ({
+  getRepoIdentity: jest.fn().mockResolvedValue({ ok: false, reason: 'not-git' }),
+}));
+
 jest.mock('./api/nostr.api', () => ({
   connectNostr: jest.fn().mockResolvedValue(undefined),
   // Fire-and-forget self-heal kicked off during activate().
@@ -99,6 +103,13 @@ function createMockContext(): vscode.ExtensionContext {
       keys: jest.fn().mockReturnValue([]),
       setKeysForSync: jest.fn(),
     },
+    // Relay lookups are already allowed for this workspace; the consent
+    // prompt has its own tests below.
+    workspaceState: {
+      get: jest.fn((key: string) => (key === 'sattest.relayLookup' ? 'allowed' : undefined)),
+      update: jest.fn().mockResolvedValue(undefined),
+      keys: jest.fn().mockReturnValue([]),
+    },
     secrets: {
       get: jest.fn().mockResolvedValue(undefined),
       store: jest.fn().mockResolvedValue(undefined),
@@ -120,6 +131,70 @@ function createMockContext(): vscode.ExtensionContext {
  * (and anything else queued during activation) run to completion.
  */
 const backgroundWork = () => new Promise((resolve) => setImmediate(resolve));
+
+describe('relay lookup consent', () => {
+  const { getRepoIdentity } = require('./git/repo-identity');
+
+  function contextWithConsent(value: string | undefined) {
+    const context = createMockContext();
+    const stored = new Map<string, unknown>(value ? [['sattest.relayLookup', value]] : []);
+    (context as unknown as { workspaceState: unknown }).workspaceState = {
+      get: jest.fn((k: string) => stored.get(k)),
+      update: jest.fn(async (k: string, v: unknown) => void stored.set(k, v)),
+      keys: jest.fn(() => [...stored.keys()]),
+    };
+    return { context, stored };
+  }
+
+  beforeEach(() => {
+    mockStore().fetchBounties.mockClear();
+    mockStore().subscribe.mockClear();
+    (vscode.window.showInformationMessage as jest.Mock).mockReset();
+  });
+
+  it('sends nothing, and asks nothing, outside a usable git repository', async () => {
+    getRepoIdentity.mockResolvedValueOnce({ ok: false, reason: 'not-git' });
+    const { context } = contextWithConsent(undefined);
+    await activate(context);
+    await backgroundWork();
+    expect(vscode.window.showInformationMessage).not.toHaveBeenCalled();
+    expect(mockStore().fetchBounties).not.toHaveBeenCalled();
+    expect(mockStore().subscribe).not.toHaveBeenCalled();
+  });
+
+  it('asks once, and remembers a "no" without contacting any relay', async () => {
+    getRepoIdentity.mockResolvedValueOnce({ ok: true, repoId: 'r', rootSha: 'x' });
+    (vscode.window.showInformationMessage as jest.Mock).mockResolvedValueOnce(
+      'Not for this repository'
+    );
+    const { context, stored } = contextWithConsent(undefined);
+    await activate(context);
+    await backgroundWork();
+    await backgroundWork();
+    expect(stored.get('sattest.relayLookup')).toBe('declined');
+    expect(mockStore().fetchBounties).not.toHaveBeenCalled();
+    expect(mockStore().subscribe).not.toHaveBeenCalled();
+  });
+
+  it('starts loading once the user agrees', async () => {
+    getRepoIdentity.mockResolvedValueOnce({ ok: true, repoId: 'r', rootSha: 'x' });
+    (vscode.window.showInformationMessage as jest.Mock).mockResolvedValueOnce('Look up bounties');
+    const { context, stored } = contextWithConsent(undefined);
+    await activate(context);
+    await backgroundWork();
+    await backgroundWork();
+    expect(stored.get('sattest.relayLookup')).toBe('allowed');
+    expect(mockStore().fetchBounties).toHaveBeenCalled();
+  });
+
+  it('does not ask again after a "no"', async () => {
+    const { context } = contextWithConsent('declined');
+    await activate(context);
+    await backgroundWork();
+    expect(vscode.window.showInformationMessage).not.toHaveBeenCalled();
+    expect(mockStore().fetchBounties).not.toHaveBeenCalled();
+  });
+});
 
 describe('extension', () => {
   describe('activate', () => {
@@ -431,7 +506,7 @@ describe('extension', () => {
       const handler = await captureHandler('sattest.connectWallet');
       await handler();
       expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(
-        expect.stringContaining('Connect to Nostr first')
+        expect.stringContaining('Connect Nostr" first')
       );
       const { setNwcUri } = require('./api/nwc.api');
       expect(setNwcUri).not.toHaveBeenCalled();
@@ -532,61 +607,6 @@ describe('extension', () => {
       await handler();
 
       // setNwcUri itself surfaces the error toast — extension stays quiet.
-      expect(vscode.window.showInformationMessage).not.toHaveBeenCalledWith(
-        expect.stringContaining('connected')
-      );
-    });
-
-    it('on auth-expired: reopens Connect to Nostr, then retries and succeeds', async () => {
-      const { getNostrUserPubkey } = require('./state');
-      (getNostrUserPubkey as jest.Mock).mockResolvedValue('npub-pub');
-      (vscode.window.showInputBox as jest.Mock).mockResolvedValue('nostr+walletconnect://abc');
-      (vscode.window.showQuickPick as jest.Mock).mockResolvedValue({ label: 'Skip', value: undefined });
-
-      const { setNwcUri } = require('./api/nwc.api');
-      // First attempt: stale auth. After reconnect: success.
-      (setNwcUri as jest.Mock).mockResolvedValueOnce('auth-expired').mockResolvedValueOnce('ok');
-      const { connectNostr } = require('./api/nostr.api');
-      (connectNostr as jest.Mock).mockResolvedValue({ userPubkey: 'pk', userHandle: '@me' });
-
-      const handler = await captureHandler('sattest.connectWallet');
-      await handler();
-
-      // Connect to Nostr reopened with the refresh-login notice.
-      expect(connectNostr).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.anything(),
-        expect.objectContaining({
-          noticeMessage: expect.stringContaining('Refresh your Nostr login'),
-        })
-      );
-      // Retried once (2 calls total) and then succeeded.
-      expect(setNwcUri).toHaveBeenCalledTimes(2);
-      expect(vscode.window.showInformationMessage).toHaveBeenCalledWith(
-        expect.stringContaining('connected')
-      );
-    });
-
-    it('on auth-expired: if the user dismisses the reconnect, warns and does not retry', async () => {
-      const { getNostrUserPubkey } = require('./state');
-      (getNostrUserPubkey as jest.Mock).mockResolvedValue('npub-pub');
-      (vscode.window.showInputBox as jest.Mock).mockResolvedValue('nostr+walletconnect://abc');
-      (vscode.window.showQuickPick as jest.Mock).mockResolvedValue({ label: 'Skip', value: undefined });
-
-      const { setNwcUri } = require('./api/nwc.api');
-      (setNwcUri as jest.Mock).mockResolvedValue('auth-expired');
-      const { connectNostr } = require('./api/nostr.api');
-      (connectNostr as jest.Mock).mockResolvedValue(undefined); // user bailed
-
-      const handler = await captureHandler('sattest.connectWallet');
-      await handler();
-
-      expect(connectNostr).toHaveBeenCalled();
-      // No retry — only the initial attempt.
-      expect(setNwcUri).toHaveBeenCalledTimes(1);
-      expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(
-        expect.stringContaining('refresh your Nostr login')
-      );
       expect(vscode.window.showInformationMessage).not.toHaveBeenCalledWith(
         expect.stringContaining('connected')
       );

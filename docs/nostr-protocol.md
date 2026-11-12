@@ -63,12 +63,12 @@ A status change publishes a new version of the same coordinate. It copies the pa
 
 ## Payout (creator's client)
 
-1. Re-read the bounty and the chosen claim. The claim must be the exact event the creator reviewed.
-2. If a payout is held (`approving`), ask the same wallet (`lookup_invoice` on `payment_hash`) before doing anything new. If the wallet is different, or the attempt was made from another device, ask the creator instead.
-3. Decrypt the LNURL. Fetch a bolt11 invoice for exactly the bounty amount, over HTTPS only and refusing private addresses.
-4. Write a local journal entry, then publish `status=approving`. If no relay accepts it, don't pay.
-5. Pay over NIP-47 and verify `sha256(preimage) == payment_hash`.
-6. Publish `status=paid` with the receipt, retrying from a local outbox if needed.
+1. Re-read the bounty and the chosen claim. The claim must be the exact event the creator reviewed, and the amount the one they confirmed.
+2. If a payout is held (`approving`), ask the same wallet (`lookup_invoice` on `payment_hash`) before doing anything new. If the wallet is different, the attempt was made from another device, or the held invoice has expired without the wallet being able to report on it, ask the creator instead.
+3. Decrypt the LNURL and check it is a plain ASCII Lightning address, `lnurl1…` or `https://` URL. Fetch a bolt11 invoice for exactly the bounty amount, over HTTPS only and refusing private addresses. Refuse an invoice that is already expired or valid for more than 24 hours.
+4. Write a local journal entry (never over an existing one), re-read the bounty to check it is still the same `open` version, then publish `status=approving`. A relay counts only if it explicitly accepts the event (`OK true`); if none does, don't pay.
+5. Re-read the bounty. Pay only if the newest version is `approving` with this payment hash. Pay over NIP-47, with a NIP-40 `expiration` on the request, and verify `sha256(preimage) == payment_hash`.
+6. Publish `status=paid` with the receipt, retrying from a local outbox if needed. If the wallet provably didn't pay, publish `status=open` again before forgetting the attempt.
 
 ## Public announcements (opt-in)
 

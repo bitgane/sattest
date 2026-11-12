@@ -91,3 +91,18 @@ export const claimStatusPending: ClaimStatus = 'pending';
 export const claimStatusApproving: ClaimStatus = 'approving';
 
 export const claimStatusApproved: ClaimStatus = 'approved';
+
+/** Approval result when the creator has to say what happened: no wallet can. */
+export interface NeedsConfirmation {
+  needsConfirmation: true;
+  /** Why Sattest can't tell, for the dialog. */
+  detail: string;
+}
+
+export function isNeedsConfirmation(value: unknown): value is NeedsConfirmation {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    (value as Partial<NeedsConfirmation>).needsConfirmation === true
+  );
+}

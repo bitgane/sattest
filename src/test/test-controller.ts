@@ -6,6 +6,37 @@ export const myTestController = vscode.tests.createTestController(
   'Bounty Tests'
 );
 
+/**
+ * Folders never scanned for tests: dependencies, build output and virtualenvs
+ * hold thousands of other projects' test files.
+ */
+const EXCLUDED_DIRS = [
+  'node_modules',
+  'out',
+  'dist',
+  'build',
+  'target',
+  'vendor',
+  '.git',
+  '.venv',
+  'venv',
+  '.tox',
+  '.vscode-test',
+];
+export const DISCOVERY_EXCLUDE = `**/{${EXCLUDED_DIRS.join(',')}}/**`;
+
+/** Test files bigger than this are generated or vendored, not hand-written tests. */
+const MAX_TEST_FILE_BYTES = 1024 * 1024;
+
+/** Files read at once during the workspace scan. */
+const SCAN_CONCURRENCY = 16;
+
+/** True for a path inside one of the excluded folders. */
+export function isExcludedPath(fsPath: string): boolean {
+  const segments = fsPath.split(/[\\/]/);
+  return segments.some((s) => EXCLUDED_DIRS.includes(s));
+}
+
 /** The files the workspace scan reads, as a selector for documents opened later. */
 const TEST_FILE_SELECTOR: vscode.DocumentFilter[] = ALL_FILE_GLOBS.map((pattern) => ({
   scheme: 'file',
@@ -21,6 +52,9 @@ const TEST_FILE_SELECTOR: vscode.DocumentFilter[] = ALL_FILE_GLOBS.map((pattern)
  * particular — sees the old tests or the new ones, never an empty tree.
  */
 export function updateTestsInFile(file: vscode.Uri, content: string): void {
+  if (isExcludedPath(file.fsPath) || content.length > MAX_TEST_FILE_BYTES) {
+    return;
+  }
   const testMatches = findTestsInContent(content, file.fsPath);
   if (testMatches.length === 0) {
     myTestController.items.delete(file.fsPath);
@@ -46,7 +80,13 @@ export function updateTestsInFile(file: vscode.Uri, content: string): void {
 /** Re-read one file from disk and update its tests. */
 async function updateTestsFromDisk(file: vscode.Uri): Promise<void> {
   try {
+    if (isExcludedPath(file.fsPath)) {
+      return;
+    }
     const bytes = await vscode.workspace.fs.readFile(file);
+    if (bytes.byteLength > MAX_TEST_FILE_BYTES) {
+      return;
+    }
     updateTestsInFile(file, new TextDecoder().decode(bytes));
   } catch (err) {
     // Skip files that cannot be read
@@ -63,7 +103,7 @@ async function updateTestsFromDisk(file: vscode.Uri): Promise<void> {
 export async function registerTests(): Promise<void> {
   // Fire all glob queries in parallel, then process results
   const fileArrays = await Promise.all(
-    ALL_FILE_GLOBS.map((glob) => vscode.workspace.findFiles(glob))
+    ALL_FILE_GLOBS.map((glob) => vscode.workspace.findFiles(glob, DISCOVERY_EXCLUDE))
   );
 
   // Deduplicate (a file might match multiple globs)
@@ -76,7 +116,15 @@ export async function registerTests(): Promise<void> {
     }
   }
 
-  await Promise.all([...uniqueFiles.values()].map(updateTestsFromDisk));
+  // Bounded, so a large workspace doesn't open thousands of files at once.
+  const queue = [...uniqueFiles.values()];
+  await Promise.all(
+    Array.from({ length: Math.min(SCAN_CONCURRENCY, queue.length) }, async () => {
+      for (let file = queue.shift(); file; file = queue.shift()) {
+        await updateTestsFromDisk(file);
+      }
+    })
+  );
 
   const gone: string[] = [];
   myTestController.items.forEach((fileItem) => {

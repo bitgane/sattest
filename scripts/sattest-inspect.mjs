@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Read-only inspector for Sattest bounties on Nostr relays — the stand-in for
-// the old "query the database" steps in docs/PRE_DEPLOY_CHECKLIST.md.
+// the old "query the database" steps.
 //
 // It derives the repository's public id and content key from the root commit
 // (the same way src/git/repo-identity.ts does), reads every bounty and claim
@@ -13,7 +13,7 @@
 //   npm run inspect -- [--repo <path>] [--relays wss://a,wss://b] [--raw] [--json]
 
 import { execFileSync } from 'node:child_process';
-import { createHash, hkdfSync } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -39,7 +39,11 @@ for (let i = 0; i < args.length; i++) {
   const a = args[i];
   if (a === '--help' || a === '-h') usage(0);
   else if (a === '--repo') opt.repo = args[++i];
-  else if (a === '--relays') opt.relays = args[++i].split(',').map((s) => s.trim()).filter(Boolean);
+  else if (a === '--relays')
+    opt.relays = (args[++i] ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => /^wss:\/\//i.test(s) || /^ws:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(s));
   else if (a === '--raw') opt.raw = true;
   else if (a === '--json') opt.json = true;
   else if (a === '--min-pow') opt.minPow = Number(args[++i]);
@@ -55,6 +59,10 @@ if (!existsSync(compiled)) {
   process.exit(1);
 }
 const { assembleBounties } = await import(compiled);
+// The extension's own derivation, so the inspector can never drift from it.
+const { deriveRepoIdentity, pickRootCommit } = await import(
+  fileURLToPath(new URL('../out/git/repo-key.js', import.meta.url))
+);
 const { SimplePool } = await import('nostr-tools/pool');
 
 function git(argv) {
@@ -67,16 +75,16 @@ try {
     console.error('Shallow clone: the root commit is unknown. Run `git fetch --unshallow`.');
     process.exit(1);
   }
-  rootSha = git(['rev-list', '--max-parents=0', 'HEAD']).split('\n').map((s) => s.trim().toLowerCase()).sort()[0];
+  rootSha = pickRootCommit(git(['rev-list', '--max-parents=0', 'HEAD']));
+  if (!rootSha) {
+    throw new Error('no root commit');
+  }
 } catch (err) {
   console.error(`Not a git repository with commits: ${opt.repo}`);
   process.exit(1);
 }
 
-// Same derivation as src/git/repo-identity.ts.
-const derive = (label) => new Uint8Array(hkdfSync('sha256', rootSha, 'sattest:v1', label, 32));
-const repoId = Buffer.from(derive('repo-id')).toString('hex');
-const repoKey = derive('repo-key');
+const { repoId, repoKey } = deriveRepoIdentity(rootSha);
 
 const pool = new SimplePool();
 let events = [];

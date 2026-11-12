@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import {
+import { DISCOVERY_EXCLUDE, isExcludedPath,
   myTestController,
   registerTests,
   activateTestController,
@@ -69,12 +69,19 @@ describe('test-controller', () => {
       expect(myTestController.items.get(goneUri.fsPath)).toBeUndefined();
     });
 
-    it('calls findFiles for each glob pattern', () => {
+    it('calls findFiles for each glob pattern, excluding dependency and build folders', () => {
       registerTests();
       expect(vscode.workspace.findFiles).toHaveBeenCalledTimes(ALL_FILE_GLOBS.length);
       for (const glob of ALL_FILE_GLOBS) {
-        expect(vscode.workspace.findFiles).toHaveBeenCalledWith(glob);
+        expect(vscode.workspace.findFiles).toHaveBeenCalledWith(glob, DISCOVERY_EXCLUDE);
       }
+      expect(DISCOVERY_EXCLUDE).toContain('node_modules');
+    });
+
+    it('ignores test files inside excluded folders', () => {
+      expect(isExcludedPath('/ws/node_modules/pkg/a.test.js')).toBe(true);
+      expect(isExcludedPath('C:\\ws\\.venv\\lib\\test_x.py')).toBe(true);
+      expect(isExcludedPath('/ws/src/a.test.ts')).toBe(false);
     });
 
     it('creates test items from TypeScript file contents', async () => {

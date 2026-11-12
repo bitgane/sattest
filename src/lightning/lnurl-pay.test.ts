@@ -1,11 +1,12 @@
 import {
+  parsePayoutAddress,
   bech32Decode,
   fetchInvoiceForAmount,
   fetchLnurlLimits,
   resolveLnurlEndpoint,
   type LnurlFetch,
 } from './lnurl-pay.js';
-import { decodeInvoice, invoiceIsLive, paymentHashFromBolt11 } from './bolt11.js';
+import { decodeInvoice, invoiceIsLive } from './bolt11.js';
 
 jest.mock('node:dns/promises', () => ({
   lookup: jest.fn().mockResolvedValue([{ address: '93.184.216.34', family: 4 }]),
@@ -45,8 +46,8 @@ describe('bolt11', () => {
     const d = decodeInvoice(SPEC_INVOICE);
     expect(d.amountMsat).toBe(250_000_000);
     expect(d.paymentHash).toBe(SPEC_HASH);
-    expect(paymentHashFromBolt11(SPEC_INVOICE)).toBe(SPEC_HASH);
-    expect(paymentHashFromBolt11('lnbcgarbage')).toBeUndefined();
+    expect(decodeInvoice(SPEC_INVOICE).paymentHash).toBe(SPEC_HASH);
+    expect(() => decodeInvoice('lnbcgarbage')).toThrow();
   });
 
   it('knows when an invoice has expired', () => {
@@ -76,7 +77,7 @@ describe('resolveLnurlEndpoint', () => {
   });
 
   it('rejects unknown formats', () => {
-    expect(() => resolveLnurlEndpoint('not an address')).toThrow(/Unrecognised/);
+    expect(() => resolveLnurlEndpoint('not an address')).toThrow(/not a valid/);
   });
 });
 
@@ -128,13 +129,43 @@ describe('fetchInvoiceForAmount', () => {
     ).rejects.toThrow(/non-public/);
   });
 
-  it('surfaces LNURL error responses', async () => {
+  it('reports LNURL error responses without repeating the server\'s text', async () => {
     const { fetchImpl } = fakeServer({
-      'https://example.com/.well-known/lnurlp/alice': { status: 'ERROR', reason: 'no such user' },
+      'https://example.com/.well-known/lnurlp/alice': {
+        status: 'ERROR',
+        reason: '[Click to retry](command:workbench.action.terminal.new)',
+      },
     });
-    await expect(fetchLnurlLimits('alice@example.com', { fetchImpl })).rejects.toThrow(
-      /no such user/
-    );
+    const err = (await fetchLnurlLimits('alice@example.com', { fetchImpl }).catch(
+      (e: Error) => e
+    )) as Error;
+    expect(err.message).toMatch(/reported an error/);
+    expect(err.message).not.toMatch(/command:|retry/i);
+  });
+
+  describe('parsePayoutAddress', () => {
+    it.each([
+      ['Alice@Example.com', 'alice@example.com'],
+      ['  lightning:alice@example.com ', 'alice@example.com'],
+      ['LNURL1DP68GURN8GHJ7UM9WFMXJCM99E3K7MF0V9CXJ0M385EKVCENXC6R2C35XVUKXEFCV5MKVV34X5EKZD3EV56NYD3HXQURZEPEXEJXXEPNXSCRVWFNV9NXZCN9XQ6XYEFHVGCXXCMYXYMNSERXFQ5FNS', null],
+      ['https://pay.example.com/lnurlp/alice', 'https://pay.example.com/lnurlp/alice'],
+    ])('accepts %s', (input, expected) => {
+      const out = parsePayoutAddress(input);
+      expect(out).toBe(expected ?? input.toLowerCase());
+    });
+
+    it.each([
+      'alice@g\u0435talby.com', // Cyrillic e
+      'alice@getalby.com\u200b.evil.example', // zero-width space
+      '[x](command:y)@a.bc',
+      'alice@localhost',
+      'http://pay.example.com/x',
+      'https://user:pw@pay.example.com/x',
+      'a'.repeat(3000),
+      '',
+    ])('rejects %j', (input) => {
+      expect(() => parsePayoutAddress(input)).toThrow(/not a valid/);
+    });
   });
 
   it('reports the sendable range', async () => {

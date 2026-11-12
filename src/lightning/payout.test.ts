@@ -15,9 +15,10 @@ jest.mock('./bolt11.js', () => ({
   decodeInvoice: (s: string) => ({
     amountMsat: Number(s.split(':')[1]),
     paymentHash: s.split(':')[2],
-    timestamp: 0,
-    expirySeconds: 3600,
+    timestamp: Math.floor(Date.now() / 1000),
+    expirySeconds: Number(s.split(':')[3] ?? 3600),
   }),
+  invoiceIsLive: jest.requireActual('./bolt11.js').invoiceIsLive,
 }));
 
 const CLAIMANT = 'c'.repeat(64);
@@ -256,6 +257,152 @@ describe('approveAndPay', () => {
   });
 });
 
+describe('approveAndPay under concurrency', () => {
+  /** Deps whose relay and wallet calls take real (short) time, like the network. */
+  function slowSetup(journal = new PayoutJournal(memoryStore())) {
+    const t = setup();
+    const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+    const deps: PayoutDeps = {
+      ...t.deps,
+      journal,
+      refetchBounty: async (b) => {
+        await wait(3);
+        return t.deps.refetchBounty(b);
+      },
+      publishStatus: async (b, s, p) => {
+        await wait(15);
+        return t.deps.publishStatus(b, s, p);
+      },
+      decryptLnurl: async () => {
+        await wait(15);
+        return 'alice@example.com';
+      },
+      sleep: wait,
+      settleMs: 20,
+    };
+    const realPay = t.wallet.payInvoice.bind(t.wallet);
+    t.wallet.payInvoice = async (bolt11: string) => {
+      await wait(30);
+      return realPay(bolt11);
+    };
+    return { ...t, deps };
+  }
+
+  it.each([0, 1, 10, 35, 60])(
+    'pays once when two windows approve %i ms apart (shared journal)',
+    async (gap) => {
+      const a = slowSetup();
+      // A second window: same relays, wallet and journal store, its own owner id.
+      const b = { ...a.deps, ownerId: 'other-window' };
+      const first = approveAndPay(a.deps, bountyInfo(), claimInfo());
+      await new Promise((r) => setTimeout(r, gap));
+      const second = approveAndPay(b, bountyInfo(), claimInfo());
+      const outcomes = (await Promise.all([first, second])).map((o) => o.kind);
+      expect(a.wallet.payCalls).toHaveLength(1);
+      expect(outcomes).toContain('paid');
+    }
+  );
+
+  it('pays once when two devices (separate journals) approve at once', async () => {
+    const a = slowSetup();
+    const other = { ...a.deps, journal: new PayoutJournal(memoryStore()), ownerId: 'device-b' };
+    await Promise.all([
+      approveAndPay(a.deps, bountyInfo(), claimInfo()),
+      approveAndPay(other, bountyInfo(), claimInfo()),
+    ]);
+    expect(a.wallet.payCalls.length).toBeLessThanOrEqual(1);
+  });
+
+  it('does not pay when the lock cannot be confirmed afterwards', async () => {
+    const t = setup();
+    let reads = 0;
+    const realRefetch = t.deps.refetchBounty;
+    t.deps.refetchBounty = async (b) => {
+      reads++;
+      if (reads >= 3) {
+        throw new Error('relays unreachable');
+      }
+      return realRefetch(b);
+    };
+    const result = await approveAndPay(t.deps, bountyInfo(), claimInfo());
+    expect(result.kind).toBe('error');
+    expect(t.wallet.payCalls).toHaveLength(0);
+    expect(t.relay.status).toBe('open');
+  });
+
+  it('refuses when the amount changed after the creator confirmed it', async () => {
+    const t = setup();
+    t.relay = { ...t.relay, amountSats: 50_000 };
+    const result = await approveAndPay(t.deps, bountyInfo(), claimInfo(), 21);
+    expect(result.kind).toBe('claimant-changed');
+    expect(t.wallet.payCalls).toHaveLength(0);
+  });
+
+  it('refuses an invoice that stays valid for more than a day', async () => {
+    const t = setup();
+    t.deps.fetchInvoice = async (_l, msat) => `inv:${msat}:hash-long:${2 * 24 * 3600}`;
+    const result = await approveAndPay(t.deps, bountyInfo(), claimInfo());
+    expect(result.kind).toBe('error');
+    expect(t.wallet.payCalls).toHaveLength(0);
+  });
+});
+
+describe('held payouts', () => {
+  it('hands the decision to the creator once the held invoice has expired', async () => {
+    const t = setup();
+    let clock = Date.now();
+    t.deps.now = () => clock;
+    t.wallet.payResult = 'unknown';
+    await approveAndPay(t.deps, bountyInfo(), claimInfo());
+    expect((await approveAndPay(t.deps, bountyInfo(), claimInfo())).kind).toBe('in-progress');
+    clock += 2 * 3600 * 1000;
+    const result = await approveAndPay(t.deps, bountyInfo(), claimInfo());
+    expect(result).toMatchObject({ kind: 'needs-confirmation' });
+    expect((result as { detail: string }).detail).toMatch(/expired/);
+    expect(t.wallet.payCalls).toHaveLength(1);
+  });
+
+  it('keeps a failed release in the journal and finishes it later', async () => {
+    const t = setup();
+    t.wallet.payResult = 'failed';
+    const realPublish = t.deps.publishStatus;
+    t.deps.publishStatus = async (b, s, p) => {
+      if (s === 'open') {
+        throw new Error('offline');
+      }
+      return realPublish(b, s, p);
+    };
+    await approveAndPay(t.deps, bountyInfo(), claimInfo());
+    expect(t.journal.get(t.relay.coordinate)?.state).toBe('releasing');
+    expect(t.relay.status).toBe('approving');
+
+    t.deps.publishStatus = realPublish;
+    t.wallet.payResult = 'ok';
+    const result = await approveAndPay(t.deps, bountyInfo(), claimInfo());
+    expect(result.kind).toBe('paid');
+    expect(t.wallet.payCalls).toHaveLength(2);
+  });
+
+  it('leaves another window\'s fresh lock alone', async () => {
+    const t = setup();
+    await t.journal.put({
+      bountyCoordinate: t.relay.coordinate,
+      bountyId: 'b-1',
+      claimEventId: 'claim-1',
+      claimantPubkey: CLAIMANT,
+      amountSats: 21,
+      bolt11: 'inv:21000:h',
+      paymentHash: 'h',
+      walletPubkey: WALLET,
+      state: 'locking',
+      startedAt: Date.now(),
+      owner: 'another-window',
+    });
+    expect((await approveAndPay(t.deps, bountyInfo(), claimInfo())).kind).toBe('in-progress');
+    expect(t.wallet.payCalls).toHaveLength(0);
+  });
+});
+
 describe('resolveHeldPayout', () => {
   it('records a creator-confirmed payment without a preimage', async () => {
     const t = setup();
@@ -278,6 +425,20 @@ describe('resolveHeldPayout', () => {
 });
 
 describe('sweepJournal', () => {
+  it('republishes a paid receipt that never reached a relay', async () => {
+    const t = setup();
+    const realEventually = t.deps.publishStatusEventually;
+    t.deps.publishStatusEventually = async (b) => b; // receipt queued, not sent
+    await approveAndPay(t.deps, bountyInfo(), claimInfo());
+    expect(t.journal.get(t.relay.coordinate)?.state).toBe('paid');
+    expect(t.relay.status).toBe('approving');
+
+    t.deps.publishStatusEventually = realEventually;
+    await sweepJournal(t.deps, async () => structuredClone(t.relay));
+    expect(t.relay.status).toBe('paid');
+    expect(t.wallet.payCalls).toHaveLength(1);
+  });
+
   it('settles a held payout the wallet now reports as paid', async () => {
     const t = setup();
     t.wallet.payResult = 'unknown';

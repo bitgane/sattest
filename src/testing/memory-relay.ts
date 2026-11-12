@@ -28,7 +28,38 @@ export class MemoryPool {
   /** Count of publishes, for assertions. */
   publishCount = 0;
 
+  /** Relays that can't be connected to at all (simulate being offline). */
+  unreachable = false;
+
+  /**
+   * Mirrors nostr-tools: `ensureRelay` rejects when the relay can't be reached,
+   * and the connected relay's `publish` rejects on OK false.
+   */
+  async ensureRelay(_url: string): Promise<{ publish: (event: Event) => Promise<string> }> {
+    if (this.unreachable) {
+      throw new Error('connection failed');
+    }
+    return {
+      publish: (event: Event) => {
+        this.publishCount++;
+        if (this.rejecting) {
+          return Promise.reject(new Error('blocked: relay rejected'));
+        }
+        this.store(event);
+        return Promise.resolve('');
+      },
+    };
+  }
+
+  /**
+   * SimplePool-shaped publish, kept for tests that call it directly. Like the
+   * real library, an unreachable relay RESOLVES with a "connection failure"
+   * string rather than rejecting — which is why production code doesn't use it.
+   */
   publish(_relays: string[], event: Event): Promise<string>[] {
+    if (this.unreachable) {
+      return [Promise.resolve('connection failure: connection failed')];
+    }
     this.publishCount++;
     if (this.rejecting) {
       return [Promise.reject(new Error('relay rejected'))];

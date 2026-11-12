@@ -558,3 +558,22 @@ test('on line 4', () => {});`;
     });
   });
 });
+
+describe('false positives and pathological input', () => {
+  it('does not mistake method calls that end in it/test for tests', () => {
+    const content = [
+      "emitter.emit('change', 1);",
+      "await git.commit('wip');",
+      "const parts = s.split('/');",
+      "it('is a real test', () => {});",
+    ].join('\n');
+    expect(findTestsInContent(content, 'a.test.ts').map((m) => m.name)).toEqual(['is a real test']);
+  });
+
+  it('skips very long lines quickly', () => {
+    const content = `@Test\n${'a '.repeat(20_000)}\nvoid realTest() {}`;
+    const started = Date.now();
+    findTestsInContent(content, 'FooTest.java');
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+});

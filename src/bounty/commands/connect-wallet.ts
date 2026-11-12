@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { connectNostr } from '../../api/nostr.api.js';
+import { showError, showInfo, showWarning } from '../../util/notify.js';
 import { setNwcUri } from '../../api/nwc.api.js';
 import { getNostrUserPubkey } from '../../state.js';
 
@@ -10,8 +10,8 @@ export const connectWalletCommand = (
   vscode.commands.registerCommand('sattest.connectWallet', async () => {
     const userNostrPubkey = await getNostrUserPubkey();
     if (!userNostrPubkey) {
-      vscode.window.showErrorMessage(
-        'Connect to Nostr first (Ctrl/Cmd+Alt+N), then link your wallet.'
+      showError(
+        'Run "Sattest Nostr: Connect Nostr" first, then link your wallet.'
       );
       return;
     }
@@ -69,29 +69,11 @@ export const connectWalletCommand = (
       budgetSats = Number(satsInput.trim());
     }
 
-    let result = await setNwcUri(uri.trim(), budgetSats, windowChoice.value);
-    if (result === 'auth-expired') {
-      // The stored Nostr auth event aged out. Keep the pasted URI in scope
-      // (never persisted — it holds the spending secret), reopen Connect to
-      // Nostr so the user can refresh their session, then retry once with the
-      // now-fresh auth. Refreshing Nostr completes the connection on its own —
-      // the user never has to re-run this command.
-      const reconnected = await connectNostr(context, onBountiesChangedEmitter, {
-        noticeMessage: 'Refresh your Nostr login to complete your wallet connection.',
-      });
-      if (reconnected) {
-        result = await setNwcUri(uri.trim(), budgetSats, windowChoice.value);
-      }
-    }
+    const result = await setNwcUri(uri.trim(), budgetSats, windowChoice.value);
 
     if (result === 'ok') {
-      vscode.window.showInformationMessage(
+      showInfo(
         '✅ Lightning wallet connected. Payouts you approve will be sent from this wallet.'
-      );
-    } else if (result === 'auth-expired') {
-      // Reconnect dismissed, or (rare) the refreshed auth still failed.
-      vscode.window.showWarningMessage(
-        'Wallet not connected — refresh your Nostr login to finish connecting.'
       );
     }
   });

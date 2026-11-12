@@ -23,9 +23,14 @@ jest.mock('../lightning/bolt11.js', () => ({
     if (!hash) {
       throw new Error('not an invoice');
     }
-    return { amountMsat: Number(msat), paymentHash: hash, timestamp: 0, expirySeconds: 3600 };
+    return {
+      amountMsat: Number(msat),
+      paymentHash: hash,
+      timestamp: Math.floor(Date.now() / 1000),
+      expirySeconds: 3600,
+    };
   },
-  paymentHashFromBolt11: (s: string) => s.split(':')[2],
+  invoiceIsLive: jest.requireActual('../lightning/bolt11.js').invoiceIsLive,
 }));
 
 // Not reached — signing and decryption are injected — but bounty-store imports
@@ -75,6 +80,33 @@ function participant(
   });
   return { sk, pubkey, store };
 }
+
+describe('test ids across platforms', () => {
+  function storeWithRoot(root: string) {
+    return new BountyStore({
+      relays: new RelayClient(() => [], { pool: new MemoryPool() }),
+      identity: async () => repo,
+      sign: async (t: EventTemplate) => finalizeEvent(t, generateSecretKey()),
+      decrypt: async () => '',
+      openWallet: async () => undefined,
+      journalStore: memoryStore(),
+      workspaceRoot: () => root,
+    }) as unknown as {
+      toStoredTestId: (id: string) => string;
+      toLocalTestId: (id: string) => string;
+    };
+  }
+
+  it('stores a Windows id with / and reads it back on either platform', () => {
+    const win = storeWithRoot('C:\\work\\repo');
+    const stored = win.toStoredTestId('C:\\work\\repo\\src\\a.test.ts#adds 1\\2');
+    expect(stored).toBe('/src/a.test.ts#adds 1\\2');
+    expect(win.toLocalTestId(stored)).toBe('C:\\work\\repo\\src\\a.test.ts#adds 1\\2');
+    expect(storeWithRoot('/home/me/repo').toLocalTestId(stored)).toBe(
+      '/home/me/repo/src/a.test.ts#adds 1\\2'
+    );
+  });
+});
 
 describe('bounty lifecycle over relays (no server)', () => {
   let pool: MemoryPool;
@@ -133,6 +165,30 @@ describe('bounty lifecycle over relays (no server)', () => {
     expect(
       createHash('sha256').update(Buffer.from(paid.payout!.preimage!, 'hex')).digest('hex')
     ).toBe(paid.payout!.paymentHash);
+  });
+
+  it('refuses an event the signer changed, or signed with another key', async () => {
+    const creator = participant(pool, { wallet });
+    const { created } = await createAndClaim();
+    const intruder = generateSecretKey();
+    // A signer that answers with someone else's key: the creator's bounty
+    // must not be "updated" with an event every client would ignore.
+    (creator.store as unknown as { deps: { sign: unknown } }).deps.sign = async (t: EventTemplate) =>
+      finalizeEvent(t, intruder);
+    const [bounty] = await participant(pool).store.fetchBounties();
+    expect(bounty.id).toBe(created.id);
+    await expect(
+      (creator.store as unknown as {
+        publishVersion: (b: unknown, s: string, p: unknown, e: boolean) => Promise<unknown>;
+      }).publishVersion(bounty, 'cancelled', undefined, false)
+    ).rejects.toThrow(/different key/);
+
+    const tampering = participant(pool);
+    (tampering.store as unknown as { deps: { sign: unknown } }).deps.sign = async (t: EventTemplate) =>
+      finalizeEvent({ ...t, content: 'something else' }, tampering.sk);
+    await expect(
+      tampering.store.createBounty({ amountSats: 5, testId: '/ws/a.test.ts#x', testLabel: 'x' })
+    ).rejects.toThrow(/different event/);
   });
 
   it('never publishes bounty details or the payout address in the clear', async () => {

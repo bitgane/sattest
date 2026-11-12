@@ -36,7 +36,9 @@ export function waitForSignerHandshake(
   clientSecretBytes: Uint8Array,
   clientPubkey: string,
   secret: string,
-  timeoutMs = 90000
+  timeoutMs = 90000,
+  /** Aborts the wait, e.g. when the user closes the Connect panel. */
+  abort?: AbortSignal
 ): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     let done = false;
@@ -55,6 +57,13 @@ export function waitForSignerHandshake(
       fn();
     };
     const timer = setTimeout(() => finish(() => reject(new Error('Timeout'))), timeoutMs);
+    if (abort?.aborted) {
+      finish(() => reject(new Error('Cancelled')));
+      return;
+    }
+    abort?.addEventListener('abort', () => finish(() => reject(new Error('Cancelled'))), {
+      once: true,
+    });
 
     try {
       sub = pool.subscribe(

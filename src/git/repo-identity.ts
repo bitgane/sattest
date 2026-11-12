@@ -1,6 +1,8 @@
-import { execFile } from 'child_process';
-import { hkdfSync } from 'crypto';
 import { workspaceRoot } from '../test/test-item.util.js';
+import { GitError, runGit } from './run-git.js';
+import { deriveRepoIdentity, pickRootCommit, type RepoIdentity } from './repo-key.js';
+
+export { deriveRepoIdentity, pickRootCommit, type RepoIdentity };
 
 /**
  * Repository identity for bounty scoping and encryption.
@@ -28,7 +30,6 @@ import { workspaceRoot } from '../test/test-item.util.js';
  * the root commit is public, so its bounties are effectively readable by all.
  */
 
-const HKDF_SALT = 'sattest:v1';
 const GIT_TIMEOUT_MS = 10_000;
 /**
  * `rev-list --max-parents=0` walks the whole history, which takes far longer
@@ -37,14 +38,6 @@ const GIT_TIMEOUT_MS = 10_000;
 const GIT_HISTORY_TIMEOUT_MS = 60_000;
 const DETAIL_MAX = 200;
 
-export interface RepoIdentity {
-  /** Root commit the identity is derived from. Never published. */
-  rootSha: string;
-  /** Public scope id — the `r` tag on bounty and claim events. */
-  repoId: string;
-  /** 32-byte NIP-44 v2 conversation key for bounty content. */
-  repoKey: Uint8Array;
-}
 
 export type RepoIdentityFailure =
   | 'no-workspace'
@@ -57,58 +50,19 @@ export type RepoIdentityResult =
   | ({ ok: true } & RepoIdentity)
   | { ok: false; reason: RepoIdentityFailure; detail?: string };
 
-/** Derive the public id and the content key from a root commit sha. */
-export function deriveRepoIdentity(rootSha: string): RepoIdentity {
-  const normalized = rootSha.trim().toLowerCase();
-  if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(normalized)) {
-    throw new Error('Root commit must be a 40- or 64-character hex object id');
-  }
-  const derive = (label: string) =>
-    new Uint8Array(hkdfSync('sha256', normalized, HKDF_SALT, label, 32));
-  return {
-    rootSha: normalized,
-    repoId: Buffer.from(derive('repo-id')).toString('hex'),
-    repoKey: derive('repo-key'),
-  };
-}
-
-/**
- * Pick the identifying root out of `git rev-list --max-parents=0 HEAD` output.
- * A history can have several roots (unrelated histories merged together); the
- * lexicographically smallest is chosen so every clone picks the same one.
- */
-export function pickRootCommit(revListOutput: string): string | undefined {
-  const roots = revListOutput
-    .split('\n')
-    .map((line) => line.trim().toLowerCase())
-    .filter((line) => /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(line))
-    .sort();
-  return roots[0];
-}
-
 /**
  * Run git and resolve with trimmed stdout. Rejects with git's own stderr as the
  * message (or a timeout note), so a failure can be reported as it really is.
  */
-function git(cwd: string, args: string[], timeout = GIT_TIMEOUT_MS): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile(
-      'git',
-      args,
-      { cwd, encoding: 'utf-8', timeout },
-      (error, stdout, stderr) => {
-        if (!error) {
-          resolve(stdout.trim());
-          return;
-        }
-        const killed = (error as { killed?: boolean }).killed;
-        const message = killed
-          ? 'git took too long to read the repository history'
-          : (stderr ?? '').toString().trim() || error.message;
-        reject(new Error(message));
-      }
-    );
-  });
+async function git(cwd: string, args: string[], timeout = GIT_TIMEOUT_MS): Promise<string> {
+  try {
+    return await runGit(cwd, args, { timeoutMs: timeout });
+  } catch (err) {
+    if (err instanceof GitError && err.timedOut) {
+      throw new Error('git took too long to read the repository history');
+    }
+    throw err;
+  }
 }
 
 function detailOf(err: unknown): string {

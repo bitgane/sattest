@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { showInfo, showWarning } from '../util/notify.js';
 import {
   readCommitPatches,
   type ClaimEvidence,
@@ -83,7 +84,7 @@ export async function showClaimDiff(
       async () => readCommitPatches(result.commits.map((c) => c.sha))
     );
     if (!patch.trim()) {
-      vscode.window.showInformationMessage('No changes to show for this claim.');
+      showInfo('No changes to show for this claim.');
       return false;
     }
     const header =
@@ -98,7 +99,7 @@ export async function showClaimDiff(
     return true;
   } catch (err) {
     console.error('[showClaimDiff] failed:', err);
-    vscode.window.showWarningMessage(
+    showWarning(
       `Couldn't load the claimant's changes: ${err instanceof Error ? err.message : 'Unknown error'}`
     );
     return false;

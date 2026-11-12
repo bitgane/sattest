@@ -41,15 +41,6 @@ export function decodeInvoice(bolt11: string): DecodedInvoice {
   };
 }
 
-/** Payment hash of a bolt11, or undefined when it can't be decoded. */
-export function paymentHashFromBolt11(bolt11: string): string | undefined {
-  try {
-    return decodeInvoice(bolt11).paymentHash;
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * True when the invoice can still be paid, with a safety margin so a payment
  * isn't started moments before it would be rejected.

@@ -99,14 +99,6 @@
         "category": "Sattest Bounty"
       }
     ],
-    "keybindings": [
-      {
-        "key": "ctrl+alt+n",
-        "mac": "cmd+alt+n",
-        "command": "sattest.connectNostr",
-        "when": "true"
-      }
-    ],
     "configuration": {
       "title": "Sattest",
       "properties": {
@@ -118,7 +110,8 @@
           "default": [
             "wss://relay.damus.io",
             "wss://relay.primal.net",
-            "wss://nos.lol"
+            "wss://nos.lol",
+            "wss://relay.nsec.app"
           ],
           "scope": "machine",
           "markdownDescription": "Nostr relay WebSocket URLs used for the NIP-46 signer connection. **Machine-scoped**: only your User settings can change it, never a workspace's `.vscode/settings.json`, so a repo can't redirect signer traffic to attacker-controlled relays. Entries must be `wss://` (or `ws://localhost` for local development); others are ignored."
@@ -151,37 +144,45 @@
       "testing/item/gutter": [
         {
           "command": "sattest.addBounty",
-          "group": "navigation"
+          "group": "navigation",
+          "when": "controllerId == bountyTestController"
         },
         {
           "command": "sattest.claimBounty",
-          "group": "navigation"
+          "group": "navigation",
+          "when": "controllerId == bountyTestController"
         },
         {
           "command": "sattest.removeBounty",
-          "group": "navigation"
+          "group": "navigation",
+          "when": "controllerId == bountyTestController"
         },
         {
           "command": "sattest.approveClaim",
-          "group": "navigation"
+          "group": "navigation",
+          "when": "controllerId == bountyTestController"
         }
       ],
       "testing/item/context": [
         {
           "command": "sattest.addBounty",
-          "group": "inline"
+          "group": "inline",
+          "when": "controllerId == bountyTestController"
         },
         {
           "command": "sattest.claimBounty",
-          "group": "inline"
+          "group": "inline",
+          "when": "controllerId == bountyTestController"
         },
         {
           "command": "sattest.removeBounty",
-          "group": "inline"
+          "group": "inline",
+          "when": "controllerId == bountyTestController"
         },
         {
           "command": "sattest.approveClaim",
-          "group": "inline"
+          "group": "inline",
+          "when": "controllerId == bountyTestController"
         }
       ]
     }
@@ -193,6 +194,7 @@
     "pretest": "npm run compile && npm run lint",
     "lint": "eslint src",
     "test": "jest",
+    "test:coverage": "jest --coverage",
     "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,js,jsx,json,md}\"",
     "inspect": "node scripts/sattest-inspect.mjs"

@@ -1,11 +1,12 @@
 import * as vscode from 'vscode';
+import { showError, showInfo } from '../../util/notify.js';
 import { BountyInfo, claimStatusPending } from '../bounty.types.js';
 import { promptForLnurl } from '../lnurl-input.js';
 import { claimBounty } from '../bounty-store.js';
 import { tagLatestCommitForClaim } from './claim-trailer-prompt.js';
-import { getNostrUserPubkey } from '../../state.js';
+import { getNostrUserPubkey, getTrustedCreators } from '../../state.js';
 import { SignerCancelledError } from '../../api/signer-errors.js';
-import { announcementsEnabled } from '../../api/nostr-protocol.js';
+import { announcementsEnabled, shortNpub, toPubkeySet } from '../../api/nostr-protocol.js';
 
 export const claimBountyCommand = (
   bounties: Map<string, BountyInfo>,
@@ -13,25 +14,25 @@ export const claimBountyCommand = (
 ) =>
   vscode.commands.registerCommand('sattest.claimBounty', async (test?: vscode.TestItem) => {
     if (!test || !test.id) {
-      vscode.window.showErrorMessage('No test selected');
+      showError('No test selected');
       return;
     }
     const bounty = bounties.get(test.id);
     if (!bounty || bounty.status !== 'open') {
-      vscode.window.showErrorMessage('This bounty is not open for claims');
+      showError('This bounty is not open for claims');
       return;
     }
 
     const claimantPubkey = await getNostrUserPubkey();
     if (!claimantPubkey) {
-      vscode.window.showErrorMessage(
-        'Connect Nostr first (Ctrl+Alt+N) — your claim is signed with your Nostr identity.'
+      showError(
+        'Run "Sattest Nostr: Connect Nostr" first — your claim is signed with your Nostr identity.'
       );
       return;
     }
     const existing = bounty.claims.find((c) => c.claimantPubkey === claimantPubkey);
     if (existing) {
-      const again = await vscode.window.showInformationMessage(
+      const again = await showInfo(
         'You have already claimed this bounty. Claim again to replace your payout address?',
         'Replace payout address'
       );
@@ -72,7 +73,16 @@ export const claimBountyCommand = (
           tag: false,
         },
       ],
-      { title: 'How will the bounty creator know this work is yours?', ignoreFocusOut: true }
+      {
+        title: 'How will the bounty creator know this work is yours?',
+        // Who you are claiming from. Anyone can post a bounty, and your payout
+        // address is readable by whoever did, so say whether it's a known key.
+        placeHolder: toPubkeySet(getTrustedCreators()).has(bounty.creatorId)
+          ? `Bounty posted by ${shortNpub(bounty.creatorId)}, one of your trusted creators`
+          : `Bounty posted by ${shortNpub(bounty.creatorId)}, not in your sattest.trustedCreators. ` +
+            'Your payout address will be readable by this key.',
+        ignoreFocusOut: true,
+      }
     );
     if (!verification) {
       return; // dismissed → cancel the claim, nothing sent
@@ -120,7 +130,7 @@ export const claimBountyCommand = (
         ];
         bounties.set(test.id, bounty);
         onBountiesChangedEmitter.fire();
-        vscode.window.showInformationMessage(
+        showInfo(
           verification.tag
             ? `Claim request sent for ${bounty.amountSats} sats. Waiting for creator approval.`
             : `Claim request sent for ${bounty.amountSats} sats. Waiting for creator approval. ` +
@@ -135,7 +145,7 @@ export const claimBountyCommand = (
         return;
       }
       console.error('[claimBounty] Error claiming bounty:', error);
-      vscode.window.showErrorMessage(
+      showError(
         `Failed to claim bounty: ${error instanceof Error ? error.message : 'Unknown error'}`
       );
     }
