@@ -107,7 +107,7 @@ Sattest re-broadcasts your own events, and retries any it couldn't publish, each
 - Right-click a test with a bounty → **Claim Bounty**
 - The claim picker shows who posted the bounty, and whether that key is in your `sattest.trustedCreators`. Anyone can post a bounty, and your payout address is readable by whoever did
 - Paste your LNURL or Lightning address (e.g., `alice@primal.net`). It is encrypted so only the bounty creator can read it
-- Your claim is signed with your Nostr key and published to the bounty relays for the creator to review
+- Your claim is signed with your Nostr key and published to the bounty relays for the creator to review. So the creator sees it even if they don't read those relays, it also goes to up to three public relays the creator lists for receiving messages (their NIP-65 read relays). Those relays see your IP address, so if a creator you don't trust runs one, they can link your Nostr key to it
 - Choose how the creator will know the work is yours:
   - **Tag my latest commit** (recommended): adds a `Sattest-Claim` line to your latest commit. Use it on public or busy repositories, or whenever others might claim the same bounty, so the creator can match your claim to the code they merge. Push the commit afterwards.
   - **Skip tagging**: fine when the creator already knows you're working on it, such as on a small team. You can still tag later with **Add Claim Trailer to Latest Commit**.

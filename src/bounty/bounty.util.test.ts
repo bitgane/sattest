@@ -959,6 +959,35 @@ describe('claimBountyCommand', () => {
     expect(prompt).toMatch(/encrypted so only the bounty creator can read it/);
   });
 
+  describe("the picker's note about the creator", () => {
+    const CREATOR = 'a'.repeat(64);
+    const placeholderFor = async () => {
+      const bounties = new Map<string, BountyInfo>([
+        ['test-id', openBounty({ creatorId: CREATOR })],
+      ]);
+      (vscode.window.showInputBox as jest.Mock).mockResolvedValueOnce('alice@primal.net');
+      (vscode.window.showQuickPick as jest.Mock).mockReset().mockResolvedValueOnce(undefined);
+      claimBountyCommand(bounties, { fire: jest.fn() } as any);
+      await capturedHandler!(createMockTestItem({ id: 'test-id' }));
+      return (vscode.window.showQuickPick as jest.Mock).mock.calls[0][1].placeHolder as string;
+    };
+
+    it("warns that an untrusted creator's relays will see the claimant's IP", async () => {
+      const text = await placeholderFor();
+      expect(text).toMatch(/not in your sattest\.trustedCreators/);
+      expect(text).toMatch(/payout address/);
+      expect(text).toMatch(/up to 3 relays it chose, which will see your IP address/);
+    });
+
+    it('stays short for a trusted creator', async () => {
+      const { getTrustedCreators } = require('../state');
+      (getTrustedCreators as jest.Mock).mockReturnValueOnce([CREATOR]);
+      const text = await placeholderFor();
+      expect(text).toMatch(/one of your trusted creators/);
+      expect(text).not.toMatch(/IP address/);
+    });
+  });
+
   describe('with public announcements configured', () => {
     beforeEach(() => {
       announcementsSpy.mockReturnValue(true);

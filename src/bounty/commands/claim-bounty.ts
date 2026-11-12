@@ -75,12 +75,15 @@ export const claimBountyCommand = (
       ],
       {
         title: 'How will the bounty creator know this work is yours?',
-        // Who you are claiming from. Anyone can post a bounty, and your payout
-        // address is readable by whoever did, so say whether it's a known key.
+        // Who you are claiming from. Anyone can post a bounty; whoever did can
+        // read your payout address, and the claim also goes to up to three of
+        // the relays they listed (see RelayClient.inboxRelaysOf), which see
+        // your IP address. Say both when the key isn't one you trust.
         placeHolder: toPubkeySet(getTrustedCreators()).has(bounty.creatorId)
           ? `Bounty posted by ${shortNpub(bounty.creatorId)}, one of your trusted creators`
           : `Bounty posted by ${shortNpub(bounty.creatorId)}, not in your sattest.trustedCreators. ` +
-            'Your payout address will be readable by this key.',
+            'This key can read your payout address, and your claim also goes to up to 3 relays ' +
+            'it chose, which will see your IP address.',
         ignoreFocusOut: true,
       }
     );
