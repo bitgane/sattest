@@ -361,6 +361,19 @@ describe('approveAndPay under concurrency', () => {
     expect(t.wallet.payCalls).toHaveLength(0);
   });
 
+  it.each([0, 50_001, 1.5])(
+    'refuses a bounty amount outside the payable range (%p sats)',
+    async (amountSats) => {
+      const t = setup();
+      // Bypasses event parsing, which would normally reject these amounts.
+      t.relay = { ...t.relay, amountSats };
+      const result = await approveAndPay(t.deps, bountyInfo(), claimInfo(), amountSats);
+      expect(result).toMatchObject({ kind: 'error', message: expect.stringMatching(/outside/) });
+      expect(t.wallet.payCalls).toHaveLength(0);
+      expect(t.relay.status).toBe('open');
+    }
+  );
+
   it('refuses an invoice that stays valid for more than a day', async () => {
     const t = setup();
     t.deps.fetchInvoice = async (_l, msat) => `inv:${msat}:hash-long:${2 * 24 * 3600}`;

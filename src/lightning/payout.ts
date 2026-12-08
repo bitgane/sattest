@@ -1,6 +1,10 @@
 import type { BountyInfo, BountyPayout, ClaimInfo } from '../bounty/bounty.types.js';
 import type { BountyEventStatus } from '../api/nostr-protocol.js';
-import { RESOLUTION_CREATOR_CONFIRMED } from '../api/nostr-protocol.js';
+import {
+  MAX_BOUNTY_SATS,
+  MIN_BOUNTY_SATS,
+  RESOLUTION_CREATOR_CONFIRMED,
+} from '../api/nostr-protocol.js';
 import { randomUUID } from 'crypto';
 import { decodeInvoice, invoiceIsLive, maxRouteHintFeeMsat } from './bolt11.js';
 import type { NwcPaymentLookup } from './nwc-client.js';
@@ -503,6 +507,18 @@ export async function approveAndPay(
       detail:
         `This bounty's amount changed to ${fresh.amountSats} sats after you reviewed it. ` +
         'Review it again before paying.',
+    };
+  }
+  // Parsing already enforces this range; checked again here because this is
+  // the last stop before money moves, whatever built the BountyInfo.
+  if (
+    !Number.isInteger(fresh.amountSats) ||
+    fresh.amountSats < MIN_BOUNTY_SATS ||
+    fresh.amountSats > MAX_BOUNTY_SATS
+  ) {
+    return {
+      kind: 'error',
+      message: `This bounty's amount is outside the ${MIN_BOUNTY_SATS}–${MAX_BOUNTY_SATS} sats Sattest pays, so nothing was paid.`,
     };
   }
 
