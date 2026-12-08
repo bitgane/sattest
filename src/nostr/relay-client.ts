@@ -26,14 +26,25 @@ const OUTBOX_KEY = 'sattest.relayOutbox';
 const OUTBOX_LIMIT = 200;
 /** Inbox relays taken from someone else's relay list, at most. */
 const MAX_INBOX_RELAYS = 3;
+/**
+ * Events one query keeps from any one relay. A relay can ignore `limit` and
+ * stream without end; past this its subscription is closed, so a flooding
+ * relay can't fill memory or crowd out what the other relays returned. Far
+ * above what a repository's bounties and claims need.
+ */
+export const MAX_EVENTS_PER_RELAY = 5_000;
 
 /** The SimplePool operations used here (a fake implements them in tests). */
 export interface RelayPool extends ConnectingPool {
-  querySync(relays: string[], filter: Filter, params?: { maxWait?: number }): Promise<Event[]>;
   subscribeMany(
     relays: string[],
     filter: Filter,
-    params: { onevent?: (event: Event) => void; oneose?: () => void }
+    params: {
+      onevent?: (event: Event) => void;
+      oneose?: () => void;
+      onclose?: (reasons: string[]) => void;
+      maxWait?: number;
+    }
   ): { close: () => void };
   close(relays: string[]): void;
 }
@@ -126,14 +137,69 @@ export class RelayClient {
     }
   }
 
-  /** Query every relay and merge, de-duplicated by event id. */
+  /**
+   * Query every relay and merge, de-duplicated by event id. Each relay is
+   * read separately, so the per-relay cap only ever cuts off the relay that
+   * overflows it.
+   */
   async query(filter: Filter, maxWait = QUERY_MAX_WAIT_MS): Promise<Event[]> {
-    const events = await this.pool.querySync(this.targets(), filter, { maxWait });
+    const perRelay = await Promise.all(
+      this.targets().map((url) => this.queryRelay(url, filter, maxWait))
+    );
     const byId = new Map<string, Event>();
-    for (const e of events) {
-      byId.set(e.id, e);
+    for (const events of perRelay) {
+      for (const e of events) {
+        byId.set(e.id, e);
+      }
     }
     return [...byId.values()];
+  }
+
+  /**
+   * One relay's stored events: until it signals end of stored events, closes,
+   * `maxWait` passes, or it has sent MAX_EVENTS_PER_RELAY. Never rejects.
+   */
+  private queryRelay(url: string, filter: Filter, maxWait: number): Promise<Event[]> {
+    return new Promise((resolve) => {
+      const events: Event[] = [];
+      let done = false;
+      let sub: { close: () => void } | undefined;
+      const finish = () => {
+        if (done) {
+          return;
+        }
+        done = true;
+        clearTimeout(timer);
+        sub?.close();
+        resolve(events);
+      };
+      const timer = setTimeout(finish, maxWait);
+      try {
+        sub = this.pool.subscribeMany([url], filter, {
+          onevent: (event) => {
+            if (done) {
+              return;
+            }
+            events.push(event);
+            if (events.length >= MAX_EVENTS_PER_RELAY) {
+              console.warn(
+                `[relays] ${url} sent ${MAX_EVENTS_PER_RELAY} events for one query; ignoring the rest`
+              );
+              finish();
+            }
+          },
+          oneose: finish,
+          onclose: finish,
+          maxWait,
+        });
+      } catch {
+        finish();
+      }
+      // finish() may have run before subscribeMany returned.
+      if (done) {
+        sub?.close();
+      }
+    });
   }
 
   /** Live subscription across every relay. */
