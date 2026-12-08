@@ -1,14 +1,15 @@
 import * as vscode from 'vscode';
+import { showInfo, showWarning } from '../../util/notify.js';
 import { clearNwcUri, getNwcStatus } from '../../api/nwc.api.js';
 
 export const disconnectWalletCommand = () =>
   vscode.commands.registerCommand('sattest.disconnectWallet', async () => {
     const status = await getNwcStatus();
     if (!status.configured) {
-      vscode.window.showInformationMessage('No Lightning wallet is currently connected.');
+      showInfo('No Lightning wallet is currently connected.');
       return;
     }
-    const confirm = await vscode.window.showWarningMessage(
+    const confirm = await showWarning(
       'Disconnect your Lightning wallet? Your bounties cannot be paid out until you reconnect a wallet. Also revoke the connection in your wallet app if you no longer use it.',
       { modal: true },
       'Disconnect'
@@ -18,6 +19,6 @@ export const disconnectWalletCommand = () =>
     }
     const ok = await clearNwcUri();
     if (ok) {
-      vscode.window.showInformationMessage('Lightning wallet disconnected.');
+      showInfo('Lightning wallet disconnected.');
     }
   });

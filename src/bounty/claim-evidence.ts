@@ -1,9 +1,11 @@
 import * as vscode from 'vscode';
+import { showInfo, showWarning } from '../util/notify.js';
 import {
   readCommitPatches,
   type ClaimEvidence,
   type ClaimEvidenceResult,
 } from '../git/claim-trailer.js';
+import { log } from '../util/log.js';
 
 /**
  * Rendering helpers for the "approve claim" dialog: they turn a
@@ -83,7 +85,7 @@ export async function showClaimDiff(
       async () => readCommitPatches(result.commits.map((c) => c.sha))
     );
     if (!patch.trim()) {
-      vscode.window.showInformationMessage('No changes to show for this claim.');
+      showInfo('No changes to show for this claim.');
       return false;
     }
     const header =
@@ -97,8 +99,8 @@ export async function showClaimDiff(
     await vscode.window.showTextDocument(doc, { preview: true, preserveFocus: false });
     return true;
   } catch (err) {
-    console.error('[showClaimDiff] failed:', err);
-    vscode.window.showWarningMessage(
+    log.error('[showClaimDiff] failed:', err);
+    showWarning(
       `Couldn't load the claimant's changes: ${err instanceof Error ? err.message : 'Unknown error'}`
     );
     return false;

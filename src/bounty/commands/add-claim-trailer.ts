@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { showError, showInfo } from '../../util/notify.js';
 import { BountyInfo } from '../bounty.types.js';
 import { getNostrUserPubkey } from '../../state.js';
 import { hasCommits, headHasClaimTrailer } from '../../git/claim-trailer.js';
@@ -17,13 +18,13 @@ export const addClaimTrailerCommand = (bounties: Map<string, BountyInfo>) =>
   vscode.commands.registerCommand('sattest.addClaimTrailer', async (test?: vscode.TestItem) => {
     const pubkey = await getNostrUserPubkey();
     if (!pubkey) {
-      vscode.window.showErrorMessage(
-        'Connect Nostr first (Ctrl+Alt+N) — the trailer records which identity is claiming.'
+      showError(
+        'Run "Sattest Nostr: Connect Nostr" first — the trailer records which identity is claiming.'
       );
       return;
     }
-    if (!hasCommits()) {
-      vscode.window.showErrorMessage('No commit to tag yet — commit your fix first.');
+    if (!(await hasCommits())) {
+      showError('No commit to tag yet — commit your fix first.');
       return;
     }
 
@@ -32,7 +33,7 @@ export const addClaimTrailerCommand = (bounties: Map<string, BountyInfo>) =>
     if (!bounty) {
       const candidates = Array.from(bounties.values()).filter((b) => b.active);
       if (candidates.length === 0) {
-        vscode.window.showErrorMessage('No active bounties in this workspace to tag a claim for.');
+        showError('No active bounties in this workspace to tag a claim for.');
         return;
       }
       const picked = await vscode.window.showQuickPick(
@@ -49,8 +50,8 @@ export const addClaimTrailerCommand = (bounties: Map<string, BountyInfo>) =>
       bounty = picked.bounty;
     }
 
-    if (headHasClaimTrailer(bounty.id, pubkey)) {
-      vscode.window.showInformationMessage('Your latest commit is already tagged with this claim.');
+    if (await headHasClaimTrailer(bounty.id, pubkey)) {
+      showInfo('Your latest commit is already tagged with this claim.');
       return;
     }
     await runAddClaimTrailer(bounty.id, pubkey);

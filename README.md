@@ -5,6 +5,7 @@
 There is **no Sattest server**. Bounties and claims are signed [Nostr](https://nostr.com) events stored on relays you choose, and payouts run inside your own VS Code. Nobody holds your funds, your wallet connection, or your bounty data.
 
 Do you...
+
 - have tests, but not the time to get them to pass?
 - have difficulty getting old tests to pass?
 - want to encourage test-driven development (TDD) on your team?
@@ -64,7 +65,7 @@ Sattest discovers tests in all major languages and frameworks:
 ## Setup
 
 1. Open Command Palette (`Ctrl+Shift+P`)
-2. Connect your Nostr identity with `Ctrl+Alt+N` (`Cmd+Alt+N` on Mac) to sign bounties
+2. Connect your Nostr identity with **Sattest Nostr: Connect Nostr** to sign bounties
 3. Connect a Lightning wallet with **Bounty: Connect Lightning Wallet (NWC)** — paste the
    `nostr+walletconnect://…` connection string from Alby Hub, Coinos, Phoenix, etc.
 4. Run **Bounty: Add Bounty** on a test (or right-click a test → Add Bounty) and enter an
@@ -76,14 +77,18 @@ flow launches automatically.
 
 ### Where your data lives
 
-| What | Where | Who can read it |
-| --- | --- | --- |
-| Bounty (test, amount, repo name) | Nostr relays (`sattest.bountyRelays`) | Anyone with a copy of the repository |
-| Bounty status and payout receipt | Nostr relays | Anyone |
-| Claim (who claimed) | Nostr relays | Anyone with the repository id |
-| Claimant's payout address | Nostr relays, encrypted | Only the bounty creator |
-| Your wallet connection (NWC) | VS Code secret storage on your machine | Only you |
-| Payout journal (in-flight payouts) | VS Code storage on your machine | Only you |
+| What                               | Where                                  | Who can read it                      |
+| ---------------------------------- | -------------------------------------- | ------------------------------------ |
+| Bounty (test, amount, repo name)   | Nostr relays (`sattest.bountyRelays`)  | Anyone with a copy of the repository |
+| Bounty status and payout receipt   | Nostr relays                           | Anyone                               |
+| Claim (who claimed)                | Nostr relays                           | Anyone with the repository id        |
+| Claimant's payout address          | Nostr relays, encrypted                | Only the bounty creator              |
+| Your wallet connection (NWC)       | VS Code secret storage on your machine | Only you                             |
+| Payout journal (in-flight payouts) | VS Code storage on your machine        | Only you                             |
+
+Nothing is sent to a relay when you open a repository until you agree: the first time, Sattest asks
+whether to look up bounties for that repository (relays see the repository's anonymous id and your
+IP address). The answer is remembered per workspace.
 
 Relays can drop or withhold events but can't forge them, so use several independent ones.
 Sattest re-broadcasts your own events, and retries any it couldn't publish, each time it starts.
@@ -100,8 +105,9 @@ Sattest re-broadcasts your own events, and retries any it couldn't publish, each
 ### Claim a Bounty
 
 - Right-click a test with a bounty → **Claim Bounty**
+- The claim picker shows who posted the bounty, and whether that key is in your `sattest.trustedCreators`. Anyone can post a bounty, and your payout address is readable by whoever did
 - Paste your LNURL or Lightning address (e.g., `alice@primal.net`). It is encrypted so only the bounty creator can read it
-- Your claim is signed with your Nostr key and published to the bounty relays for the creator to review
+- Your claim is signed with your Nostr key and published to the bounty relays for the creator to review. So the creator sees it even if they don't read those relays, it also goes to up to three public relays the creator lists for receiving messages (their NIP-65 read relays). Those relays see your IP address, so if a creator you don't trust runs one, they can link your Nostr key to it
 - Choose how the creator will know the work is yours:
   - **Tag my latest commit** (recommended): adds a `Sattest-Claim` line to your latest commit. Use it on public or busy repositories, or whenever others might claim the same bounty, so the creator can match your claim to the code they merge. Push the commit afterwards.
   - **Skip tagging**: fine when the creator already knows you're working on it, such as on a small team. You can still tag later with **Add Claim Trailer to Latest Commit**.
@@ -128,15 +134,15 @@ Sattest re-broadcasts your own events, and retries any it couldn't publish, each
 
 ### Connect Nostr
 
-- Press `Ctrl+Alt+N` (`Cmd+Alt+N` on Mac) to connect your Nostr identity
+- Run **Sattest Nostr: Connect Nostr** to connect your Nostr identity (bind it to a key in Keyboard Shortcuts if you use it often)
 - Your signer signs every bounty and claim event, and decrypts payout addresses sent to you
 
 ### Settings
 
-| Setting | Purpose |
-| --- | --- |
-| `sattest.bountyRelays` | Relays bounties and claims are published to and read from |
-| `sattest.nostrRelays` | Relays used to talk to your NIP-46 signer |
+| Setting                   | Purpose                                                             |
+| ------------------------- | ------------------------------------------------------------------- |
+| `sattest.bountyRelays`    | Relays bounties and claims are published to and read from           |
+| `sattest.nostrRelays`     | Relays used to talk to your NIP-46 signer                           |
 | `sattest.trustedCreators` | Creators (hex or `npub`) whose bounties win when a test has several |
 
 All three are machine-scoped, so a repository's `.vscode/settings.json` can't change them.
@@ -145,28 +151,28 @@ All three are machine-scoped, so a repository's `.vscode/settings.json` can't ch
 
 When a payout fails, Sattest says whether money could have moved. A **"Payout failed: … Nothing was sent"** message means your wallet refused the payment, the claim is still open, and you can approve again once the cause is fixed. The wallet's own words are quoted in the message.
 
-| Your wallet said | What it usually means |
-| --- | --- |
-| *Wallet not found* / *user not found* | The claimant's Lightning address has no working wallet behind it. This is common when both wallets are on the same service (e.g. an address that came with a Nostr profile but was never activated). Ask the claimant to check that address can receive, or to claim again with another one. |
-| `INSUFFICIENT_BALANCE` | Your wallet needs more sats, including room for routing fees. |
-| `QUOTA_EXCEEDED` | The payout is over the budget on your wallet connection. Raise it in your wallet app. |
-| `RESTRICTED` / `UNAUTHORIZED` | The connection can't pay invoices, or was revoked. Create a new connection and reconnect it. |
-| `PAYMENT_FAILED` | Your wallet couldn't find a route to the claimant. Try again later. |
+| Your wallet said                      | What it usually means                                                                                                                                                                                                                                                                        |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| _Wallet not found_ / _user not found_ | The claimant's Lightning address has no working wallet behind it. This is common when both wallets are on the same service (e.g. an address that came with a Nostr profile but was never activated). Ask the claimant to check that address can receive, or to claim again with another one. |
+| `INSUFFICIENT_BALANCE`                | Your wallet needs more sats, including room for routing fees.                                                                                                                                                                                                                                |
+| `QUOTA_EXCEEDED`                      | The payout is over the budget on your wallet connection. Raise it in your wallet app.                                                                                                                                                                                                        |
+| `RESTRICTED` / `UNAUTHORIZED`         | The connection can't pay invoices, or was revoked. Create a new connection and reconnect it.                                                                                                                                                                                                 |
+| `PAYMENT_FAILED`                      | Your wallet couldn't find a route to the claimant. Try again later.                                                                                                                                                                                                                          |
 
 **"Couldn't confirm this payout"** is different: your wallet may already have paid, so the claim is held rather than retried. Click the **Payout Processing** lens to have Sattest ask your wallet what happened.
 
 ## Commands
 
-| Command                     | Description                                       |
-| --------------------------- | ------------------------------------------------- |
-| `sattest.addBounty`         | Add bounty to selected test                       |
-| `sattest.claimBounty`       | Claim bounty with LNURL / Lightning address       |
-| `sattest.approveClaim`      | Approve a pending claim (creator only)            |
-| `sattest.removeBounty`      | Remove bounty from test (creator only)            |
-| `sattest.connectWallet`     | Connect a Lightning wallet via NWC                |
-| `sattest.disconnectWallet`  | Disconnect your Lightning wallet                  |
-| `sattest.connectNostr`      | Connect your Nostr identity                       |
-| `sattest.addClaimTrailer`   | Tag your latest commit with your claim            |
+| Command                    | Description                                 |
+| -------------------------- | ------------------------------------------- |
+| `sattest.addBounty`        | Add bounty to selected test                 |
+| `sattest.claimBounty`      | Claim bounty with LNURL / Lightning address |
+| `sattest.approveClaim`     | Approve a pending claim (creator only)      |
+| `sattest.removeBounty`     | Remove bounty from test (creator only)      |
+| `sattest.connectWallet`    | Connect a Lightning wallet via NWC          |
+| `sattest.disconnectWallet` | Disconnect your Lightning wallet            |
+| `sattest.connectNostr`     | Connect your Nostr identity                 |
+| `sattest.addClaimTrailer`  | Tag your latest commit with your claim      |
 
 ## Development
 
@@ -191,15 +197,24 @@ npm test
 
 ### Building
 
+The extension runs from a single esbuild bundle, `dist/extension.cjs`:
+
 ```bash
-npm run compile
+npm run bundle
 ```
+
+`npm run watch` rebuilds it on every change (use this while debugging in the Extension
+Development Host). `npm run compile` runs `tsc` into `out/`, which the tests and the inspect
+script use; `out/` is not shipped.
 
 ### Packaging a release
 
 ```bash
-npx vsce package
+npm run package
 ```
+
+This type-checks, builds a minified bundle and writes the `.vsix`. The package contains the
+bundle and `dist/THIRD_PARTY_NOTICES.txt`, not `node_modules`.
 
 ### Inspecting bounties on relays
 

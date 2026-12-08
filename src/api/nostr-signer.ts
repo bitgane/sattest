@@ -1,4 +1,5 @@
 import { nip04, nip44, SimplePool } from 'nostr-tools';
+import { log } from '../util/log.js';
 
 /** NIP-46 messages travel as kind 24133 (ephemeral — relays don't store them). */
 const NOSTR_CONNECT_KIND = 24133;
@@ -36,7 +37,9 @@ export function waitForSignerHandshake(
   clientSecretBytes: Uint8Array,
   clientPubkey: string,
   secret: string,
-  timeoutMs = 90000
+  timeoutMs = 90000,
+  /** Aborts the wait, e.g. when the user closes the Connect panel. */
+  abort?: AbortSignal
 ): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     let done = false;
@@ -55,6 +58,13 @@ export function waitForSignerHandshake(
       fn();
     };
     const timer = setTimeout(() => finish(() => reject(new Error('Timeout'))), timeoutMs);
+    if (abort?.aborted) {
+      finish(() => reject(new Error('Cancelled')));
+      return;
+    }
+    abort?.addEventListener('abort', () => finish(() => reject(new Error('Cancelled'))), {
+      once: true,
+    });
 
     try {
       sub = pool.subscribe(
@@ -77,7 +87,7 @@ export function waitForSignerHandshake(
               try {
                 payload = nip04.decrypt(clientSecretBytes, event.pubkey, event.content);
               } catch {
-                console.warn(
+                log.warn(
                   '[Nostr Connect] Dropping undecryptable kind-24133 event from',
                   event.pubkey
                 );
@@ -93,25 +103,27 @@ export function waitForSignerHandshake(
               if (response.result === secret) {
                 finish(() => resolve(event.pubkey));
               } else if (response.result === 'ack') {
-                console.warn(
+                log.warn(
                   '[Nostr Connect] Rejected legacy "ack" connect response: it does not echo the ' +
                     'pairing secret and cannot be authenticated (possible pairing-hijack attempt). ' +
                     'Update your signer — NIP-46 requires echoing the secret.'
                 );
               } else if (response.error) {
-                console.warn('[Nostr Connect] Signer reported error during connect:', response.error);
+                log.warn('[Nostr Connect] Signer reported error during connect:', response.error);
               } else {
-                console.warn(
+                log.warn(
                   '[Nostr Connect] Ignoring connect response with unexpected result:',
                   response.result
                 );
               }
             } catch (e) {
-              console.warn('[Nostr Connect] Malformed connect payload:', e);
+              log.warn('[Nostr Connect] Malformed connect payload:', e);
             }
           },
           onclose: () =>
-            finish(() => reject(new Error('Relay subscription closed before the signer responded'))),
+            finish(() =>
+              reject(new Error('Relay subscription closed before the signer responded'))
+            ),
         }
       );
     } catch (err) {
@@ -122,7 +134,6 @@ export function waitForSignerHandshake(
     }
   });
 }
-
 
 /**
  * How long a kind-0 profile lookup waits for relays to answer.

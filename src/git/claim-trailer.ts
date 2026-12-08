@@ -1,6 +1,6 @@
-import { execFileSync } from 'child_process';
 import { createHash } from 'crypto';
 import { workspaceRoot } from '../test/test-item.util.js';
+import { GIT_TIMEOUT_MS, runGit } from './run-git.js';
 
 /**
  * Git-trailer claim binding.
@@ -49,9 +49,10 @@ import { workspaceRoot } from '../test/test-item.util.js';
  * merges, rebases and cherry-picks; SHAs don't. (A squash whose message is
  * hand-edited to drop the trailer does lose the link — see `absent`.)
  *
- * Every command runs via `execFileSync` with argument arrays — never a shell
- * string — so a pubkey can never be interpolated into a command line. Pubkeys
- * are additionally shape-checked before use.
+ * Every command runs through `runGit`: asynchronously, so a large repository
+ * or a pile of spam claims can't freeze the editor, and with argument arrays —
+ * never a shell string — so a pubkey can never be interpolated into a command
+ * line. Pubkeys are additionally shape-checked before use.
  */
 
 /** Trailer key written into the claimant's commit message. */
@@ -60,14 +61,14 @@ export const CLAIM_TRAILER_KEY = 'Sattest-Claim';
 /** Nostr pubkeys are 64 lowercase hex chars. Anything else never reaches git. */
 const PUBKEY_RE = /^[0-9a-f]{64}$/i;
 
-/** Local commands are bounded so a pathological repo can't hang the extension host. */
-const GIT_TIMEOUT_MS = 10_000;
-
 /** Fetch talks to the network, so it gets a much longer budget. */
 const GIT_FETCH_TIMEOUT_MS = 120_000;
 
 /** Cap on commits we enrich with ref names — `--contains` is the expensive call. */
 const MAX_DETAILED_COMMITS = 5;
+
+/** Claimants looked up in one pass; more than this is spam, not a team. */
+const MAX_CLAIMANTS_CHECKED = 50;
 
 /** A patch can be large; give `git show` room before it errors on buffer size. */
 const PATCH_MAX_BUFFER = 16 * 1024 * 1024;
@@ -84,10 +85,10 @@ const PATCH_MAX_BUFFER = 16 * 1024 * 1024;
  * one bounty.
  */
 export function claimTrailerToken(bountyId: string, pubkey: string): string {
-    return createHash('sha256')
-        .update(`${bountyId.trim().toLowerCase()}:${pubkey.trim().toLowerCase()}`)
-        .digest('hex')
-        .slice(0, 16);
+  return createHash('sha256')
+    .update(`${bountyId.trim().toLowerCase()}:${pubkey.trim().toLowerCase()}`)
+    .digest('hex')
+    .slice(0, 16);
 }
 
 /**
@@ -110,67 +111,63 @@ export function claimTrailerToken(bountyId: string, pubkey: string): string {
 export type ClaimEvidence = 'in-history' | 'elsewhere' | 'absent' | 'unknown';
 
 export interface ClaimCommit {
-    sha: string;
-    subject: string;
-    /** Branches containing this commit, e.g. ['main', 'origin/pr-99']. May be empty. */
-    refs: string[];
-    /** True when this commit is reachable from HEAD. */
-    inHistory: boolean;
+  sha: string;
+  subject: string;
+  /** Branches containing this commit, e.g. ['main', 'origin/pr-99']. May be empty. */
+  refs: string[];
+  /** True when this commit is reachable from HEAD. */
+  inHistory: boolean;
 }
 
 export interface ClaimEvidenceResult {
-    evidence: ClaimEvidence;
-    /** Trailer commits, newest first. Empty for 'absent' / 'unknown'. */
-    commits: ClaimCommit[];
-    /** Short name of the creator's current branch, for display. */
-    currentBranch?: string;
+  evidence: ClaimEvidence;
+  /** Trailer commits, newest first. Empty for 'absent' / 'unknown'. */
+  commits: ClaimCommit[];
+  /** Short name of the creator's current branch, for display. */
+  currentBranch?: string;
 }
 
-function git(args: string[], timeout = GIT_TIMEOUT_MS, maxBuffer?: number): string {
-    const cwd = workspaceRoot();
-    if (!cwd) {
-        throw new Error('No workspace folder open');
-    }
-    return execFileSync('git', args, {
-        cwd,
-        encoding: 'utf-8',
-        timeout,
-        ...(maxBuffer ? { maxBuffer } : {}),
-        // Keep git's own stderr out of the extension host output on the
-        // expected-failure paths (`--is-ancestor` exits non-zero by design).
-        stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
+function git(args: string[], timeout = GIT_TIMEOUT_MS, maxBuffer?: number): Promise<string> {
+  const cwd = workspaceRoot();
+  if (!cwd) {
+    return Promise.reject(new Error('No workspace folder open'));
+  }
+  return runGit(cwd, args, { timeoutMs: timeout, maxBuffer });
 }
 
 /** True when `sha` is reachable from HEAD — merged, or simply on this branch. */
-function isInHistory(sha: string): boolean {
-    try {
-        // Exits 0 when reachable, 1 when not. `execFileSync` throws on non-zero,
-        // so a throw here is a legitimate "no", not an error.
-        git(['merge-base', '--is-ancestor', sha, 'HEAD']);
-        return true;
-    } catch {
-        return false;
-    }
+async function isInHistory(sha: string): Promise<boolean> {
+  try {
+    // Exits 0 when reachable, 1 when not, so a rejection is a legitimate "no".
+    await git(['merge-base', '--is-ancestor', sha, 'HEAD']);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Branches (local and remote-tracking) that contain `sha`. */
-function refsContaining(sha: string): string[] {
-    try {
-        const out = git(['branch', '-a', '--contains', sha, '--format=%(refname:short)']);
-        return out ? out.split('\n').map((r) => r.trim()).filter(Boolean) : [];
-    } catch {
-        return [];
-    }
+async function refsContaining(sha: string): Promise<string[]> {
+  try {
+    const out = await git(['branch', '-a', '--contains', sha, '--format=%(refname:short)']);
+    return out
+      ? out
+          .split('\n')
+          .map((r) => r.trim())
+          .filter(Boolean)
+      : [];
+  } catch {
+    return [];
+  }
 }
 
-function currentBranchName(): string | undefined {
-    try {
-        const name = git(['rev-parse', '--abbrev-ref', 'HEAD']);
-        return name && name !== 'HEAD' ? name : undefined;
-    } catch {
-        return undefined;
-    }
+async function currentBranchName(): Promise<string | undefined> {
+  try {
+    const name = await git(['rev-parse', '--abbrev-ref', 'HEAD']);
+    return name && name !== 'HEAD' ? name : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -181,55 +178,87 @@ function currentBranchName(): string | undefined {
  * HEAD, so a claim is recognisable before the creator merges — or without any
  * merge ever happening, as on a shared feature branch.
  */
-export function verifyClaimTrailer(bountyId: string, pubkey: string): ClaimEvidenceResult {
-    if (!PUBKEY_RE.test(pubkey) || !bountyId?.trim()) {
-        return { evidence: 'unknown', commits: [] };
-    }
-    const token = claimTrailerToken(bountyId, pubkey);
+export async function verifyClaimTrailer(
+  bountyId: string,
+  pubkey: string
+): Promise<ClaimEvidenceResult> {
+  const results = await verifyClaimTrailers(bountyId, [pubkey]);
+  return results.get(pubkey) ?? { evidence: 'unknown', commits: [] };
+}
 
-    let rows: string[];
-    try {
-        // `-F` — the pattern is matched literally, never as a regex. The token
-        // is a hex digest, so this is belt-and-braces.
-        const out = git([
-            'log',
-            '--all',
-            '--format=%H%x1f%s',
-            '-F',
-            `--grep=${CLAIM_TRAILER_KEY}: ${token}`,
-        ]);
-        rows = out ? out.split('\n').filter(Boolean) : [];
-    } catch {
-        // Not a git repo, git unavailable, or the command failed. "Couldn't
-        // check" is not "checked and found nothing".
-        return { evidence: 'unknown', commits: [] };
-    }
+/**
+ * `verifyClaimTrailer` for several claimants with one `git log` pass, instead
+ * of a full history scan per claim. Keyed by the pubkeys as given.
+ */
+export async function verifyClaimTrailers(
+  bountyId: string,
+  pubkeys: string[]
+): Promise<Map<string, ClaimEvidenceResult>> {
+  const results = new Map<string, ClaimEvidenceResult>();
+  const valid = Array.from(new Set(pubkeys))
+    .filter((pk) => PUBKEY_RE.test(pk))
+    .slice(0, MAX_CLAIMANTS_CHECKED);
+  for (const pk of pubkeys) {
+    results.set(pk, { evidence: 'unknown', commits: [] });
+  }
+  if (!bountyId?.trim() || valid.length === 0) {
+    return results;
+  }
+  const tokenOf = new Map(valid.map((pk) => [pk, claimTrailerToken(bountyId, pk)]));
 
-    const currentBranch = currentBranchName();
+  let records: string[];
+  try {
+    // One pass over every ref. `-F`: patterns match literally; several
+    // `--grep`s are OR-ed. Records are split on \x1e, fields on \x1f.
+    const out = await git([
+      'log',
+      '--all',
+      '--format=%H%x1f%s%x1f%B%x1e',
+      '-F',
+      ...[...tokenOf.values()].map((token) => `--grep=${CLAIM_TRAILER_KEY}: ${token}`),
+    ]);
+    records = out
+      ? out
+          .split('\x1e')
+          .map((r) => r.trim())
+          .filter(Boolean)
+      : [];
+  } catch {
+    // Not a git repo, git unavailable, or the command failed. "Couldn't
+    // check" is not "checked and found nothing".
+    return results;
+  }
 
+  const currentBranch = await currentBranchName();
+  const parsed = records.map((r) => {
+    const [sha, subject = '', body = ''] = r.split('\x1f');
+    return { sha, subject, body };
+  });
+
+  for (const [pk, token] of tokenOf) {
+    const line = `${CLAIM_TRAILER_KEY}: ${token}`;
+    const rows = parsed.filter((r) => r.body.includes(line));
     if (rows.length === 0) {
-        return { evidence: 'absent', commits: [], currentBranch };
+      results.set(pk, { evidence: 'absent', commits: [], currentBranch });
+      continue;
     }
-
-    const commits: ClaimCommit[] = rows.slice(0, MAX_DETAILED_COMMITS).map((row) => {
-        const [sha, subject = ''] = row.split('\x1f');
-        return {
-            sha,
-            subject,
-            inHistory: isInHistory(sha),
-            refs: refsContaining(sha),
-        };
-    });
-
+    const commits: ClaimCommit[] = await Promise.all(
+      rows.slice(0, MAX_DETAILED_COMMITS).map(async ({ sha, subject }) => ({
+        sha,
+        subject,
+        inHistory: await isInHistory(sha),
+        refs: await refsContaining(sha),
+      }))
+    );
     // Reachable from HEAD covers both "I merged their PR" and "we're on the
     // same branch" — the creator's workflow doesn't change the answer.
     const evidence: ClaimEvidence = commits.some((c) => c.inHistory) ? 'in-history' : 'elsewhere';
-
     // Surface the most relevant commit first: one that's actually in the
     // creator's history, if any.
     commits.sort((a, b) => Number(b.inHistory) - Number(a.inHistory));
-
-    return { evidence, commits, currentBranch };
+    results.set(pk, { evidence, commits, currentBranch });
+  }
+  return results;
 }
 
 /**
@@ -243,22 +272,60 @@ export function verifyClaimTrailer(bountyId: string, pubkey: string): ClaimEvide
  * Returns true on success. Never throws — a failed fetch just means the
  * re-check finds the same thing it did before.
  */
-export function fetchAllRemotes(): boolean {
-    try {
-        git(['fetch', '--all', '--quiet'], GIT_FETCH_TIMEOUT_MS);
-        return true;
-    } catch {
-        return false;
-    }
+export async function fetchAllRemotes(): Promise<boolean> {
+  try {
+    await git(['fetch', '--all', '--quiet'], GIT_FETCH_TIMEOUT_MS);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** True when this workspace has at least one remote configured to fetch from. */
-export function hasRemotes(): boolean {
-    try {
-        return git(['remote']).length > 0;
-    } catch {
-        return false;
+export async function hasRemotes(): Promise<boolean> {
+  try {
+    return (await git(['remote'])).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** Reasons amending HEAD might surprise the user. Empty when it's a plain local commit. */
+export interface AmendRisks {
+  /** HEAD is already on a remote-tracking branch, so amending means a force-push. */
+  pushed: boolean;
+  /** HEAD is a merge commit. */
+  merge: boolean;
+  /** HEAD was authored by someone other than the configured git user. */
+  otherAuthor?: string;
+}
+
+/** Check what amending HEAD would mean. Unknowns count as no risk found. */
+export async function headAmendRisks(): Promise<AmendRisks> {
+  const risks: AmendRisks = { pushed: false, merge: false };
+  try {
+    risks.pushed = (await git(['branch', '-r', '--contains', 'HEAD'])).length > 0;
+  } catch {
+    /* no remotes, or git failed */
+  }
+  try {
+    const parents = (await git(['log', '-1', '--format=%P'])).split(/\s+/).filter(Boolean);
+    risks.merge = parents.length > 1;
+  } catch {
+    /* unknown */
+  }
+  try {
+    const [author, me] = await Promise.all([
+      git(['log', '-1', '--format=%ae']),
+      git(['config', 'user.email']).catch(() => ''),
+    ]);
+    if (me && author && author.toLowerCase() !== me.toLowerCase()) {
+      risks.otherAuthor = author;
     }
+  } catch {
+    /* unknown */
+  }
+  return risks;
 }
 
 /**
@@ -266,41 +333,43 @@ export function hasRemotes(): boolean {
  *
  * Amending is what makes this zero-typing: the claimant claims, then runs one
  * command instead of hand-copying a key into a commit message. It rewrites
- * HEAD, so callers must confirm with the user first and should not offer it
- * for already-pushed commits without saying so.
+ * HEAD, so callers must check `headAmendRisks` and confirm with the user when
+ * any apply. `--only` keeps whatever is staged out of the amended commit: only
+ * the message changes.
  *
- * Returns the new HEAD sha. Throws with git's message on failure so the caller
- * can surface something actionable (e.g. "no commits yet").
+ * Resolves with the new HEAD sha. Rejects with git's message on failure so the
+ * caller can surface something actionable (e.g. "no commits yet").
  */
-export function addClaimTrailerToHead(bountyId: string, pubkey: string): string {
-    if (!PUBKEY_RE.test(pubkey)) {
-        throw new Error('Refusing to write a malformed pubkey into a commit trailer');
-    }
-    if (!bountyId?.trim()) {
-        throw new Error('A bounty is required to derive the claim trailer');
-    }
-    git([
-        'commit',
-        '--amend',
-        '--no-edit',
-        '--trailer',
-        `${CLAIM_TRAILER_KEY}: ${claimTrailerToken(bountyId, pubkey)}`,
-    ]);
-    return git(['rev-parse', 'HEAD']);
+export async function addClaimTrailerToHead(bountyId: string, pubkey: string): Promise<string> {
+  if (!PUBKEY_RE.test(pubkey)) {
+    throw new Error('Refusing to write a malformed pubkey into a commit trailer');
+  }
+  if (!bountyId?.trim()) {
+    throw new Error('A bounty is required to derive the claim trailer');
+  }
+  await git([
+    'commit',
+    '--amend',
+    '--only',
+    '--no-edit',
+    '--trailer',
+    `${CLAIM_TRAILER_KEY}: ${claimTrailerToken(bountyId, pubkey)}`,
+  ]);
+  return git(['rev-parse', 'HEAD']);
 }
 
 /** True when HEAD's commit message already carries this claim's trailer. */
-export function headHasClaimTrailer(bountyId: string, pubkey: string): boolean {
-    if (!PUBKEY_RE.test(pubkey) || !bountyId?.trim()) {
-        return false;
-    }
-    try {
-        return git(['log', '-1', '--format=%B']).includes(
-            `${CLAIM_TRAILER_KEY}: ${claimTrailerToken(bountyId, pubkey)}`
-        );
-    } catch {
-        return false;
-    }
+export async function headHasClaimTrailer(bountyId: string, pubkey: string): Promise<boolean> {
+  if (!PUBKEY_RE.test(pubkey) || !bountyId?.trim()) {
+    return false;
+  }
+  try {
+    return (await git(['log', '-1', '--format=%B'])).includes(
+      `${CLAIM_TRAILER_KEY}: ${claimTrailerToken(bountyId, pubkey)}`
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -311,31 +380,37 @@ export function headHasClaimTrailer(bountyId: string, pubkey: string): boolean {
  * large to buffer, so an enormous change degrades to a file list rather than
  * showing nothing.
  */
-export function readCommitPatches(shas: string[]): string {
-    const parts: string[] = [];
-    for (const sha of shas.slice(0, MAX_DETAILED_COMMITS)) {
-        try {
-            parts.push(git(['show', '--patch-with-stat', '--no-color', sha], GIT_TIMEOUT_MS, PATCH_MAX_BUFFER));
-        } catch {
-            try {
-                parts.push(
-                    `# Patch too large or unreadable — showing summary only\n\n` +
-                    git(['show', '--stat', '--no-color', sha])
-                );
-            } catch {
-                parts.push(`# Could not read commit ${sha}`);
-            }
-        }
+export async function readCommitPatches(shas: string[]): Promise<string> {
+  const parts: string[] = [];
+  for (const sha of shas.slice(0, MAX_DETAILED_COMMITS)) {
+    try {
+      parts.push(
+        await git(
+          ['show', '--patch-with-stat', '--no-color', sha],
+          GIT_TIMEOUT_MS,
+          PATCH_MAX_BUFFER
+        )
+      );
+    } catch {
+      try {
+        parts.push(
+          `# Patch too large or unreadable — showing summary only\n\n` +
+            (await git(['show', '--stat', '--no-color', sha]))
+        );
+      } catch {
+        parts.push(`# Could not read commit ${sha}`);
+      }
     }
-    return parts.join('\n\n');
+  }
+  return parts.join('\n\n');
 }
 
 /** True when the workspace has at least one commit to amend. */
-export function hasCommits(): boolean {
-    try {
-        git(['rev-parse', 'HEAD']);
-        return true;
-    } catch {
-        return false;
-    }
+export async function hasCommits(): Promise<boolean> {
+  try {
+    await git(['rev-parse', 'HEAD']);
+    return true;
+  } catch {
+    return false;
+  }
 }

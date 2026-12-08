@@ -76,3 +76,30 @@ export class SignerUnresponsiveError extends Error {
     this.name = 'SignerUnresponsiveError';
   }
 }
+
+/**
+ * Thrown when none of the signer's relays can be reached. Distinct from a
+ * timeout: the request never left this machine, so re-pairing can't help and
+ * must not be offered — the network is the problem.
+ */
+export class SignerRelaysUnreachableError extends Error {
+  constructor() {
+    super(
+      "Couldn't reach your Nostr signer's relays. Check your internet connection and try again."
+    );
+    this.name = 'SignerRelaysUnreachableError';
+  }
+}
+
+/**
+ * Thrown when no Nostr identity is connected yet. `user-signer` offers the
+ * connect flow for it.
+ */
+export class NostrIdentityMissingError extends Error {
+  constructor() {
+    super(
+      'Nostr authentication required. Run "Sattest Nostr: Connect Nostr" from the Command Palette first.'
+    );
+    this.name = 'NostrIdentityMissingError';
+  }
+}

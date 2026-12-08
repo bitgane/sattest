@@ -208,8 +208,8 @@ describe('connectNostr', () => {
     const panel = (vscode.window.createWebviewPanel as jest.Mock).mock.results[0]?.value;
     await connectNostr(mockContext, mockEmitter);
 
-    const html = (vscode.window.createWebviewPanel as jest.Mock).mock.results.at(-1)!.value
-      .webview.html as string;
+    const html = (vscode.window.createWebviewPanel as jest.Mock).mock.results.at(-1)!.value.webview
+      .html as string;
     expect(html).toContain('Connected as @bitgane');
     expect(html).toContain('class="connected"');
     void panel;
@@ -224,8 +224,8 @@ describe('connectNostr', () => {
 
     await connectNostr(mockContext, mockEmitter);
 
-    const html = (vscode.window.createWebviewPanel as jest.Mock).mock.results.at(-1)!.value
-      .webview.html as string;
+    const html = (vscode.window.createWebviewPanel as jest.Mock).mock.results.at(-1)!.value.webview
+      .html as string;
     expect(html).toContain(`${pk.slice(0, 8)}…${pk.slice(-4)}`);
   });
 
@@ -237,8 +237,8 @@ describe('connectNostr', () => {
 
     await connectNostr(mockContext, mockEmitter);
 
-    const html = (vscode.window.createWebviewPanel as jest.Mock).mock.results.at(-1)!.value
-      .webview.html as string;
+    const html = (vscode.window.createWebviewPanel as jest.Mock).mock.results.at(-1)!.value.webview
+      .html as string;
     expect(html).not.toContain('class="connected"');
     expect(html).not.toContain('Connected as');
   });
@@ -253,8 +253,8 @@ describe('connectNostr', () => {
       noticeMessage: 'Refresh your Nostr login to complete your wallet connection.',
     });
 
-    const html = (vscode.window.createWebviewPanel as jest.Mock).mock.results.at(-1)!.value
-      .webview.html as string;
+    const html = (vscode.window.createWebviewPanel as jest.Mock).mock.results.at(-1)!.value.webview
+      .html as string;
     expect(html).toContain('class="notice-action"');
     // No identity → generic message, and no green banner.
     expect(html).toContain('Refresh your Nostr login to complete your wallet connection.');
@@ -271,8 +271,8 @@ describe('connectNostr', () => {
       noticeMessage: 'Refresh your Nostr login to complete your wallet connection.',
     });
 
-    const html = (vscode.window.createWebviewPanel as jest.Mock).mock.results.at(-1)!.value
-      .webview.html as string;
+    const html = (vscode.window.createWebviewPanel as jest.Mock).mock.results.at(-1)!.value.webview
+      .html as string;
     // The refresh/reconnect notice is the whole point of this flow, so it wins…
     expect(html).toContain('class="notice-action"');
     expect(html).toContain('Refresh your Nostr login to complete your wallet connection.');
@@ -291,8 +291,8 @@ describe('connectNostr', () => {
     // Plain "Connect Nostr" (no noticeMessage) opened while already connected.
     await connectNostr(mockContext, mockEmitter);
 
-    const html = (vscode.window.createWebviewPanel as jest.Mock).mock.results.at(-1)!.value
-      .webview.html as string;
+    const html = (vscode.window.createWebviewPanel as jest.Mock).mock.results.at(-1)!.value.webview
+      .html as string;
     expect(html).not.toContain('class="notice-action"');
     expect(html).toContain('class="connected"');
     expect(html).toContain('Connected as @bitgane');
@@ -303,8 +303,8 @@ describe('connectNostr', () => {
 
     await connectNostr(mockContext, mockEmitter);
 
-    const html = (vscode.window.createWebviewPanel as jest.Mock).mock.results.at(-1)!.value
-      .webview.html as string;
+    const html = (vscode.window.createWebviewPanel as jest.Mock).mock.results.at(-1)!.value.webview
+      .html as string;
     expect(html).not.toContain('class="notice-action"');
   });
 
@@ -434,7 +434,9 @@ describe('resolveNostrInfoFromBunkerSigner', () => {
     // …NIP-04 succeeds — and still has to echo the secret, like any response.
     (nip04.decrypt as jest.Mock).mockReturnValue(JSON.stringify({ result: 's3cr3t' }));
     sharedPool.subscribe.mockImplementation((_r: unknown, _f: unknown, opts: any) => {
-      Promise.resolve().then(() => opts.onevent({ pubkey: 'remote-signer-pubkey', content: 'enc' }));
+      Promise.resolve().then(() =>
+        opts.onevent({ pubkey: 'remote-signer-pubkey', content: 'enc' })
+      );
       return { close: jest.fn() };
     });
 
@@ -542,7 +544,7 @@ describe('resolveNostrInfoFromBunkerSigner', () => {
         signEvent: jest.fn().mockResolvedValue({ kind: 22242, sig: 'fake-sig' }),
       };
       (BunkerSigner.fromBunker as jest.Mock).mockReturnValue(mockBunker);
-    handshakeSucceeds();
+      handshakeSucceeds();
       mockPool.get.mockResolvedValue({ content: JSON.stringify({ name: 'x' }) });
 
       await resolveNostrInfoFromBunkerSigner(
@@ -638,10 +640,7 @@ describe('resolveNostrInfoFromBunkerSigner', () => {
     handshakeSucceeds();
     const { getNostrRelays } = require('../state');
     // Configured set is wider than the relays that won the 5s connect race.
-    (getNostrRelays as jest.Mock).mockReturnValue([
-      'wss://relay.damus.io',
-      'wss://relay.nsec.app',
-    ]);
+    (getNostrRelays as jest.Mock).mockReturnValue(['wss://relay.damus.io', 'wss://relay.nsec.app']);
     mockPool.get.mockResolvedValue({ content: JSON.stringify({ name: 'alice' }) });
 
     await resolveNostrInfoFromBunkerSigner(
@@ -904,7 +903,11 @@ describe('signWithStoredSigner', () => {
       // Signer answers only after the 5s notice threshold, before the 15s timeout.
       let resolveSign!: (v: unknown) => void;
       (BunkerSigner.fromBunker as jest.Mock).mockReturnValue({
-        signEvent: jest.fn().mockReturnValue(new Promise((r) => { resolveSign = r; })),
+        signEvent: jest.fn().mockReturnValue(
+          new Promise((r) => {
+            resolveSign = r;
+          })
+        ),
       });
 
       const pending = signWithStoredSigner(TEMPLATE, 'payout approval');
@@ -921,7 +924,9 @@ describe('signWithStoredSigner', () => {
 
       // The notice stays up (task promise pending) until the request settles…
       let noticeCleared = false;
-      void taskPromise!.then(() => { noticeCleared = true; });
+      void taskPromise!.then(() => {
+        noticeCleared = true;
+      });
       await Promise.resolve();
       expect(noticeCleared).toBe(false);
 
@@ -994,21 +999,27 @@ describe('signWithStoredSigner', () => {
       signEvent: jest.fn().mockRejectedValue(new Error('signer rejected')),
     });
 
-    await expect(signWithStoredSigner(TEMPLATE, 'signing request')).rejects.toThrow('signer rejected');
+    await expect(signWithStoredSigner(TEMPLATE, 'signing request')).rejects.toThrow(
+      'signer rejected'
+    );
     expect(sharedPool.close).toHaveBeenCalledWith(BUNKER_POINTER.relays);
   });
 
   it('throws without signing when no client secret is stored', async () => {
     (getNostrClientSecret as jest.Mock).mockResolvedValue(undefined);
 
-    await expect(signWithStoredSigner(TEMPLATE, 'signing request')).rejects.toThrow('Nostr authentication required');
+    await expect(signWithStoredSigner(TEMPLATE, 'signing request')).rejects.toThrow(
+      'Nostr authentication required'
+    );
     expect(BunkerSigner.fromBunker).not.toHaveBeenCalled();
   });
 
   it('throws without signing when no bunker pointer is persisted', async () => {
     (getNostrBunkerPointer as jest.Mock).mockResolvedValue(undefined);
 
-    await expect(signWithStoredSigner(TEMPLATE, 'signing request')).rejects.toThrow('Nostr authentication required');
+    await expect(signWithStoredSigner(TEMPLATE, 'signing request')).rejects.toThrow(
+      'Nostr authentication required'
+    );
     expect(BunkerSigner.fromBunker).not.toHaveBeenCalled();
   });
 });

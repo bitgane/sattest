@@ -129,10 +129,7 @@ describe('BountyCodeLensProvider', () => {
       };
       (findTestItemById as jest.Mock).mockReturnValue(mockItem);
 
-      bounties.set(
-        'test-1',
-        createBounty()
-      );
+      bounties.set('test-1', createBounty());
       provider = new BountyCodeLensProvider(bounties, emitter, undefined);
 
       const lenses = provider.provideCodeLenses(createMockDocument()) as vscode.CodeLens[];
@@ -226,11 +223,7 @@ describe('BountyCodeLensProvider', () => {
       };
       (findTestItemById as jest.Mock).mockReturnValue(mockItem);
 
-      bounties.set(
-        'test-1',
-        createBounty({
-        })
-      );
+      bounties.set('test-1', createBounty({}));
       provider = new BountyCodeLensProvider(bounties, emitter, undefined);
 
       const doc = createMockDocument();
@@ -255,16 +248,40 @@ describe('BountyCodeLensProvider', () => {
       bounties.set(
         'test-1',
         createBounty({
-          claims: [{ status: claimStatusPending } as ClaimInfo],
+          claims: [{ status: claimStatusPending, claimantPubkey: 'me' } as ClaimInfo],
         })
       );
-      provider = new BountyCodeLensProvider(bounties, emitter, undefined);
+      // The claimant sees their own claim waiting.
+      provider = new BountyCodeLensProvider(bounties, emitter, 'me');
 
       const doc = createMockDocument();
       const lenses = provider.provideCodeLenses(doc) as vscode.CodeLens[];
 
       const pendingLens = lenses.find((l) => l.command?.title.includes('Claim Pending'));
       expect(pendingLens).toBeDefined();
+    });
+
+    it("still offers Claim to everyone else while someone else's claim is pending", () => {
+      const uri = vscode.Uri.file('/mock/workspace/foo.test.ts');
+      (findTestItemById as jest.Mock).mockReturnValue({
+        id: 'test-1',
+        label: 'my test',
+        uri,
+        range: new vscode.Range(5, 0, 5, 10),
+        children: [],
+      });
+      bounties.set(
+        'test-1',
+        createBounty({
+          claims: [{ status: claimStatusPending, claimantPubkey: 'spammer' } as ClaimInfo],
+        })
+      );
+      provider = new BountyCodeLensProvider(bounties, emitter, 'someone-else');
+      const lenses = provider.provideCodeLenses(createMockDocument()) as vscode.CodeLens[];
+      expect(lenses.find((l) => l.command?.title.includes('Claimable'))?.command?.command).toBe(
+        'sattest.claimBounty'
+      );
+      expect(lenses.find((l) => l.command?.title.includes('Claim Pending'))).toBeUndefined();
     });
 
     it('shows a non-actionable "Payout Processing" lens while a claim is approving', () => {
@@ -452,11 +469,7 @@ describe('BountyCodeLensProvider', () => {
       };
       (findTestItemById as jest.Mock).mockReturnValue(mockItem);
 
-      bounties.set(
-        'test-1',
-        createBounty({
-        })
-      );
+      bounties.set('test-1', createBounty({}));
       provider = new BountyCodeLensProvider(bounties, emitter, 'creator-pub');
 
       const doc = createMockDocument();
@@ -504,11 +517,7 @@ describe('BountyCodeLensProvider', () => {
       };
       (findTestItemById as jest.Mock).mockReturnValue(mockItem);
 
-      bounties.set(
-        'test-1',
-        createBounty({
-        })
-      );
+      bounties.set('test-1', createBounty({}));
       provider = new BountyCodeLensProvider(bounties, emitter, undefined);
 
       const doc = createMockDocument();

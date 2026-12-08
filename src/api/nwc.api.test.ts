@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { clearNwcUri, getNwcStatus, setNwcUri } from './nwc.api.js';
-import { initializeSecrets, getNwcUri } from '../state.js';
+import { getNwcUri } from '../state.js';
+import { beginSession } from '../session.js';
 
 const WALLET = 'b'.repeat(64);
 const SECRET = 'c'.repeat(64);
@@ -42,7 +43,7 @@ function fakeClient(methods: string[] | Error) {
 }
 
 beforeEach(() => {
-  initializeSecrets(mockContext());
+  beginSession(mockContext());
   jest.clearAllMocks();
 });
 
@@ -76,7 +77,9 @@ describe('setNwcUri', () => {
     });
     expect(result).toBe('failed');
     expect(await getNwcUri()).toBeUndefined();
-    expect((vscode.window.showErrorMessage as jest.Mock).mock.calls[0][0]).toMatch(/lookup_invoice/);
+    expect((vscode.window.showErrorMessage as jest.Mock).mock.calls[0][0]).toMatch(
+      /lookup_invoice/
+    );
   });
 
   it('still saves when the wallet info can not be read right now', async () => {

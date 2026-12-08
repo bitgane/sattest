@@ -34,9 +34,9 @@ describe('promptForLnurl', () => {
   });
 
   // Grab the validateInput callback the prod code hands to showInputBox.
-  function getValidator(
-    opts?: { amountSats?: number }
-  ): (v: string) => Promise<string | vscode.InputBoxValidationMessage | null | undefined> {
+  function getValidator(opts?: {
+    amountSats?: number;
+  }): (v: string) => Promise<string | vscode.InputBoxValidationMessage | null | undefined> {
     (vscode.window.showInputBox as jest.Mock).mockResolvedValue(undefined);
     void promptForLnurl('t', 'p', opts);
     const passed = (vscode.window.showInputBox as jest.Mock).mock.calls.at(-1)![0];
@@ -46,8 +46,8 @@ describe('promptForLnurl', () => {
   describe('validateInput — format (no amountSats)', () => {
     it('accepts an lnurl-prefixed string', async () => {
       const validate = getValidator();
-      expect(await validate('lnurl1abcd')).toBeNull();
-      expect(await validate('  lnurl1abcd  ')).toBeNull();
+      expect(await validate('lnurl1acdx')).toBeNull();
+      expect(await validate('  lnurl1acdx  ')).toBeNull();
     });
 
     it('accepts a Lightning address', async () => {
@@ -114,5 +114,23 @@ describe('promptForLnurl', () => {
       expect(await validate('bad')).toMatch(/not a valid format/);
       expect(mockGetLnurlLimits).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('promptForLnurl — limit lookups while typing', () => {
+  it('only looks up the address the user stopped typing at', async () => {
+    const vscode = jest.requireMock('vscode');
+    const { getLnurlLimits } = jest.requireMock('./bounty-store');
+    (getLnurlLimits as jest.Mock).mockClear();
+    let validate: ((v: string) => Promise<string | null>) | undefined;
+    (vscode.window.showInputBox as jest.Mock).mockImplementationOnce(async (opts: any) => {
+      validate = opts.validateInput;
+      return undefined;
+    });
+    const { promptForLnurl } = await import('./lnurl-input.js');
+    await promptForLnurl('t', 'p', { amountSats: 21 });
+    await Promise.all([validate!('alice@getalby.co'), validate!('alice@getalby.com')]);
+    expect(getLnurlLimits).toHaveBeenCalledTimes(1);
+    expect(getLnurlLimits).toHaveBeenCalledWith('alice@getalby.com');
   });
 });

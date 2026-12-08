@@ -30,4 +30,9 @@ module.exports = {
     'node_modules/nostr-tools/node_modules/(?!(@noble|@scure)/)',
   ],
   setupFilesAfterEnv: ['./src/jest.setup.ts'],
+  // The money-moving code must stay well tested. Applies when run with --coverage.
+  coverageThreshold: {
+    './src/lightning/': { lines: 85, branches: 70 },
+    './src/nostr/': { lines: 75, branches: 60 },
+  },
 };

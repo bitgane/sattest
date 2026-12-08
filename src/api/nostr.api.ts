@@ -5,14 +5,17 @@ import {
   SimplePool,
 } from 'nostr-tools';
 import * as vscode from 'vscode';
+import { showError, showInfo } from '../util/notify.js';
 import { BunkerSigner, createNostrConnectURI } from 'nostr-tools/nip46';
 
 import { bytesToHex, hexToBytes } from 'nostr-tools/utils';
 import * as QRCode from 'qrcode';
 import {
+  NostrIdentityMissingError,
   SIGNER_CONNECT_TIMEOUT_MS,
   SIGNER_WRITE_TIMEOUT_MS,
   SignerCancelledError,
+  SignerRelaysUnreachableError,
   SignerTimeoutError,
 } from './signer-errors.js';
 import {
@@ -47,6 +50,7 @@ import {
 import type { BunkerPointer } from 'nostr-tools/nip46';
 import type { EventTemplate, VerifiedEvent } from 'nostr-tools';
 import { REQUESTED_SIGNER_PERMS } from './nostr-protocol.js';
+import { log } from '../util/log.js';
 
 /**
  * Per-relay connection timeout. A relay that can't complete its WebSocket
@@ -184,13 +188,13 @@ export async function connectNostr(
   const liveRelays = relays.filter((_, i) => relayResults[i].status === 'fulfilled');
   const failedRelays = relays.filter((_, i) => relayResults[i].status === 'rejected');
   if (failedRelays.length > 0) {
-    console.warn(
+    log.warn(
       `[connectNostr] Skipping unreachable relays: ${failedRelays.join(', ')} — continuing with ${liveRelays.length} relay(s)`
     );
   }
   if (liveRelays.length === 0) {
     panel.webview.html = renderRelayFailure(relays);
-    vscode.window.showErrorMessage(
+    showError(
       `Could not reach any configured Nostr relay (${relays.join(', ')}). Check your network or the sattest.nostrRelays setting.`
     );
     pool.close(relays);
@@ -235,7 +239,9 @@ export async function connectNostr(
   const currentPubkey = await getNostrUserPubkey();
   const identityDisplay = currentPubkey
     ? currentHandle
-      ? currentHandle.startsWith('@') ? currentHandle : `@${currentHandle}`
+      ? currentHandle.startsWith('@')
+        ? currentHandle
+        : `@${currentHandle}`
       : `${currentPubkey.slice(0, 8)}…${currentPubkey.slice(-4)}`
     : undefined;
 
@@ -305,7 +311,14 @@ export async function resolveNostrInfoFromBunkerSigner(
   revealQr?: () => void,
   settleMs: number = SUBSCRIPTION_SETTLE_MS
 ): Promise<{ userPubkey: string; userHandle: string } | undefined> {
+  // Closing the panel is a cancel: stop waiting for the signer at once rather
+  // than leaving a listener open for the rest of the handshake window.
+  let panelClosed = false;
+  const cancelled = new AbortController();
   const updateStatus = (text: string, color = '#333') => {
+    if (panelClosed) {
+      return;
+    }
     panel.webview.html = panel.webview.html.replace(
       /<p id="status".*?<\/p>/,
       `<p id="status" style="color:${escapeHtml(color)};">${escapeHtml(text)}</p>`
@@ -319,12 +332,20 @@ export async function resolveNostrInfoFromBunkerSigner(
     clearTimeout(closeTimer);
     closeTimer = setTimeout(() => panel.dispose(), delay);
   };
-  panel.onDidDispose(() => clearTimeout(closeTimer));
+  panel.onDidDispose(() => {
+    panelClosed = true;
+    clearTimeout(closeTimer);
+    cancelled.abort();
+  });
 
-  // Handle manual close from Webview
-  const disposable = panel.webview.onDidReceiveMessage((msg) => {
-    if (msg.command === 'close') {
+  // Messages from the panel's script: copy the URI (through VS Code, since a
+  // webview can't reliably use the clipboard or show alerts), or close.
+  const disposable = panel.webview.onDidReceiveMessage(async (msg) => {
+    if (msg?.command === 'close') {
       closePanel(0);
+    } else if (msg?.command === 'copyUri') {
+      await vscode.env.clipboard.writeText(connectionUri);
+      showInfo('Nostr connect URI copied to the clipboard.');
     }
   });
 
@@ -340,7 +361,9 @@ export async function resolveNostrInfoFromBunkerSigner(
       relays,
       clientSecretBytes,
       clientPubkey,
-      secret
+      secret,
+      undefined,
+      cancelled.signal
     );
     handshakePromise.catch(() => {
       /* re-awaited below */
@@ -363,17 +386,22 @@ export async function resolveNostrInfoFromBunkerSigner(
     const bunkerPointer: BunkerPointer = { pubkey: remoteSignerPubkey, relays, secret };
     const bunker = BunkerSigner.fromBunker(clientSecretBytes, bunkerPointer, { pool });
 
-    // Persist the pointer so `withStoredSigner` can rebuild a
-    // signer session on demand for each money-moving call, without asking the
-    // user to scan the connect QR again every time.
-    await setNostrBunkerPointer(JSON.stringify(bunkerPointer));
-
     const userPubkey = await withSignerTimeout(
       bunker.getPublicKey(),
       'reading your identity',
       SIGNER_CONNECT_TIMEOUT_MS,
       { cancellable: false }
     );
+    if (typeof userPubkey !== 'string' || userPubkey.trim().length === 0) {
+      throw new Error('Your signer returned an invalid public key.');
+    }
+
+    // Persist the pointer so `withStoredSigner` can rebuild a signer session
+    // on demand for each money-moving call, without asking the user to scan
+    // the connect QR again every time. Saved only once the identity is known,
+    // and together with it below, so a half-finished pairing can't leave the
+    // new signer stored under the previous identity's pubkey.
+    await setNostrBunkerPointer(JSON.stringify(bunkerPointer));
 
     // Fetch profile (kind 0) for the handle.
     //
@@ -434,17 +462,22 @@ export async function resolveNostrInfoFromBunkerSigner(
     // the user to scan again with yet another identity. We deliberately keep
     // the panel visible briefly so the swap is unambiguous.
     renderConnectedSuccess(panel, userHandle);
-    vscode.window.showInformationMessage(`Connected to Nostr: ${userHandle}`);
+    showInfo(`Connected to Nostr: ${userHandle}`);
 
     closePanel(4000);
 
     return { userPubkey, userHandle };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.error('[Nostr Connect] Failed:', msg);
+    if (panelClosed) {
+      // The user closed the panel: a cancel, not a failure worth a toast.
+      log.debug('[Nostr Connect] Cancelled by closing the panel:', msg);
+      return undefined;
+    }
+    log.error('[Nostr Connect] Failed:', msg);
 
     updateStatus(`Failed: ${msg}`, 'red');
-    vscode.window.showErrorMessage(`Nostr connection failed: ${msg}`);
+    showError(`Nostr connection failed: ${msg}`);
 
     closePanel(4000);
 
@@ -521,13 +554,33 @@ export async function withStoredSigner<T>(
   const clientSecretHex = await getNostrClientSecret();
   const bunkerPointerJson = await getNostrBunkerPointer();
   if (!clientSecretHex || !bunkerPointerJson) {
-    throw new Error('Nostr authentication required. Use "Connect Nostr" (Ctrl+Alt+N) first.');
+    throw new NostrIdentityMissingError();
   }
 
   const clientSecretBytes = hexToBytes(clientSecretHex);
-  const bunkerPointer: BunkerPointer = JSON.parse(bunkerPointerJson);
+  let bunkerPointer: BunkerPointer;
+  try {
+    bunkerPointer = JSON.parse(bunkerPointerJson);
+  } catch {
+    throw new NostrIdentityMissingError();
+  }
+  if (!Array.isArray(bunkerPointer?.relays) || bunkerPointer.relays.length === 0) {
+    throw new NostrIdentityMissingError();
+  }
   const pool = new SimplePool();
   try {
+    // The library's own publish treats an unreachable relay as sent, so an
+    // offline machine would surface as a signer timeout and a pointless
+    // re-pair prompt. Make sure at least one signer relay answers first.
+    try {
+      await Promise.any(
+        bunkerPointer.relays.map((url) =>
+          pool.ensureRelay(url, { connectionTimeout: RELAY_CONNECT_TIMEOUT_MS })
+        )
+      );
+    } catch {
+      throw new SignerRelaysUnreachableError();
+    }
     const bunker = BunkerSigner.fromBunker(clientSecretBytes, bunkerPointer, { pool });
     // Bounded: an unanswered signer request would otherwise hang the caller
     // forever, with the user seeing nothing at all.

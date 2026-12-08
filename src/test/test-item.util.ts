@@ -1,13 +1,18 @@
 import * as vscode from 'vscode';
 import { execFile } from 'child_process';
-import { myTestController } from './test-controller.js'; // adjust path to your controller import
+import { getTestController } from './test-controller.js';
+import { onSessionEnd } from '../session.js';
 import { CustomTestItem, TestItemWrapper } from './test-item-wrapper.js';
+import { log } from '../util/log.js';
 
 let repoSlugLookup: Promise<string | undefined> | undefined;
+onSessionEnd(() => {
+  repoSlugLookup = undefined;
+});
 
 /**
  * The workspace's "owner/repo" slug, from its `origin` remote. Looked up once
- * and cached — a failed lookup included — so concurrent callers share one git
+ * per session and cached — a failed lookup included — so concurrent callers share one git
  * call.
  *
  * Asynchronous so the git call never blocks the extension host; it used to
@@ -35,30 +40,37 @@ function readRepoSlug(): Promise<string | undefined> {
   });
 }
 
+/**
+ * `owner/repo` from a remote URL, or '' when there isn't one.
+ *
+ * The slug goes into bounty content and public announcements, so it is taken
+ * from the URL's *path* only — never the user-info or host, which can hold an
+ * access token (`https://user:TOKEN@host/repo`) — and must look like a plain
+ * `owner/repo`.
+ */
 export function parseRepoSlug(remoteUrl: string): string {
-  // SSH: git@github.com:owner/repo.git
-  const sshMatch = remoteUrl.match(/[:\/]([^/]+\/[^/]+?)(?:\.git)?$/);
-  if (sshMatch) {
-    return sshMatch[1];
+  const raw = remoteUrl.trim();
+  let path: string;
+  // scp-like SSH: git@github.com:owner/repo.git
+  const scp = /^[^@/\s]+@[^:/\s]+:(.+)$/.exec(raw);
+  if (scp && !raw.includes('://')) {
+    path = scp[1];
+  } else {
+    try {
+      path = new URL(raw).pathname;
+    } catch {
+      return '';
+    }
   }
-  return '';
-}
-
-export function getLocalTestIds(): string[] {
-  const ids: string[] = [];
-  const rootPath = workspaceRoot();
-
-  myTestController.items.forEach((fileItem) => {
-    fileItem.children.forEach((testItem) => {
-      let id = testItem.id;
-      if (rootPath && id.startsWith(rootPath)) {
-        id = id.slice(rootPath.length);
-      }
-      ids.push(id);
-    });
-  });
-
-  return ids;
+  const parts = path
+    .replace(/\.git\/?$/, '')
+    .split('/')
+    .filter(Boolean);
+  if (parts.length < 2) {
+    return '';
+  }
+  const slug = parts.slice(-2).join('/');
+  return /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(slug) ? slug : '';
 }
 
 /**
@@ -85,7 +97,7 @@ export function buildTestItemIndex(): Map<string, vscode.TestItem> {
     });
   };
 
-  visit(myTestController.items);
+  visit(getTestController().items);
   return index;
 }
 
@@ -106,7 +118,7 @@ export function buildTestItemIndex(): Map<string, vscode.TestItem> {
 export function findTestItemById(
   id: string,
   index?: Map<string, vscode.TestItem>
-): CustomTestItem {
+): CustomTestItem | undefined {
   const realItem = (index ?? buildTestItemIndex()).get(id.trim());
 
   if (realItem) {
@@ -126,14 +138,8 @@ export function findTestItemById(
 
     return wrapper;
   }
-  // Fallback: create dummy wrapper if not found
-  console.warn('[findTestItemById] No real TestItem found – creating dummy');
-  return new TestItemWrapper(
-    id,
-    'Unknown Test',
-    undefined,
-    new vscode.Range(0, 0, 0, 0) // dummy fallback range
-  );
+  // The test was deleted, renamed, or isn't discovered yet.
+  return undefined;
 }
 
 /**
@@ -148,18 +154,28 @@ export function testIdFilePath(testId: string): string {
   return hashIndex === -1 ? testId : testId.slice(0, hashIndex);
 }
 
+/**
+ * True when `fsPath` is `root` or inside it. A sibling that merely shares the
+ * prefix (`/work/app2` next to `/work/app`) is not inside.
+ */
+export function isInsideFolder(fsPath: string, root: string): boolean {
+  const base = root.replace(/[\\/]+$/, '');
+  if (!base) {
+    return false;
+  }
+  return fsPath === base || fsPath.startsWith(`${base}/`) || fsPath.startsWith(`${base}\\`);
+}
+
 export const workspaceRoot = () => {
   if (!vscode.workspace) {
-    console.warn(
-      '[workspaceRoot] No vscode.workspace – returning empty string (likely in test env)'
-    );
+    log.warn('[workspaceRoot] No vscode.workspace – returning empty string (likely in test env)');
     return '';
   }
 
   const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
 
   if (!root) {
-    console.error('[Extension] No workspace folder open');
+    log.error('[Extension] No workspace folder open');
     return '';
   }
 
@@ -212,13 +228,13 @@ export const normalizedTestId = (test: vscode.TestItem) => {
   let testName = '';
   const rootPath = workspaceRoot();
 
-  if (rootPath && !testId.startsWith(rootPath)) {
+  if (rootPath && !isInsideFolder(testIdFilePath(testId), rootPath)) {
     return testId;
   }
   // Compute relative path from workspace root
   let normTestPath = normalizedTestPath(test);
   if (!rootPath || !test.uri?.fsPath) {
-    console.warn('[addBounty] No workspace root or file URI – using fallback testId:', test.id);
+    log.warn('[addBounty] No workspace root or file URI – using fallback testId:', test.id);
     testId = test.id || 'unknown-test';
   } else {
     // Append the # and test name part from test.id

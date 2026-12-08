@@ -1,4 +1,5 @@
 import * as nip19 from 'nostr-tools/nip19';
+import { log } from '../util/log.js';
 
 /**
  * Sattest's Nostr wire protocol — the single source of truth for event kinds,
@@ -118,6 +119,24 @@ export function normalizeAccountKey(value: string): string | undefined {
   }
 }
 
+/** Normalise a list of trusted creator keys (hex or npub) to a set of hex pubkeys. */
+export function toPubkeySet(keys: readonly string[]): Set<string> {
+  return new Set(keys.map(normalizeAccountKey).filter((v): v is string => !!v));
+}
+
+/** Short display form of a pubkey: `npub1abcd…wxyz`. */
+export function shortNpub(pubkey: string | undefined): string {
+  if (!pubkey) {
+    return 'an unknown key';
+  }
+  try {
+    const npub = nip19.npubEncode(pubkey);
+    return `${npub.slice(0, 10)}…${npub.slice(-4)}`;
+  } catch {
+    return `${pubkey.slice(0, 8)}…${pubkey.slice(-4)}`;
+  }
+}
+
 let warnedBadAccount = false;
 
 /** The Sattest account's hex public key, or undefined when not (validly) set. */
@@ -125,7 +144,7 @@ export function sattestAccountPubkey(): string | undefined {
   const hex = normalizeAccountKey(SATTEST_ACCOUNT);
   if (!hex && SATTEST_ACCOUNT.trim() && !warnedBadAccount) {
     warnedBadAccount = true;
-    console.warn(
+    log.warn(
       '[sattest] SATTEST_ACCOUNT is not a valid npub or hex public key; announcements are off.'
     );
   }

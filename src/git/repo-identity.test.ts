@@ -1,11 +1,11 @@
 import { execFile } from 'child_process';
 import {
-  _resetRepoIdentityForTests,
   deriveRepoIdentity,
   describeRepoIdentityFailure,
   getRepoIdentity,
   pickRootCommit,
 } from './repo-identity.js';
+import { endSession } from '../session.js';
 
 jest.mock('child_process', () => ({ execFile: jest.fn() }));
 
@@ -41,7 +41,11 @@ function mockGit(answers: GitAnswers) {
       const key = args.join(' ');
       const answer = answers[key];
       if (answer instanceof GitFailure) {
-        cb(Object.assign(new Error('Command failed'), { killed: answer.killed }), '', answer.stderr);
+        cb(
+          Object.assign(new Error('Command failed'), { killed: answer.killed }),
+          '',
+          answer.stderr
+        );
       } else if (answer instanceof Error) {
         cb(answer, '', '');
       } else if (answer === undefined) {
@@ -57,7 +61,7 @@ const callsFor = (key: string) =>
   (execFile as unknown as jest.Mock).mock.calls.filter((c) => (c[1] as string[]).join(' ') === key);
 
 beforeEach(() => {
-  _resetRepoIdentityForTests();
+  endSession(); // clears the cached identity
   (execFile as unknown as jest.Mock).mockReset();
 });
 
@@ -125,7 +129,7 @@ describe('getRepoIdentity', () => {
     expect(await getRepoIdentity()).toEqual({ ok: false, reason: 'no-commits' });
   });
 
-  it('reports any other git failure as a git error, with git\'s own message', async () => {
+  it("reports any other git failure as a git error, with git's own message", async () => {
     // HEAD exists, but reading the history fails — this used to be reported as
     // "no commits yet", which sent users chasing the wrong problem.
     mockGit({

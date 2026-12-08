@@ -105,12 +105,7 @@ const QR_STYLES = `
  * the page can't execute anything at all, which is what every view but the QR
  * one wants.
  */
-function page(
-  title: string,
-  body: string,
-  scriptNonce?: string,
-  extraStyles = ''
-): string {
+function page(title: string, body: string, scriptNonce?: string, extraStyles = ''): string {
   const csp = scriptNonce
     ? `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${scriptNonce}';`
     : `default-src 'none'; style-src 'unsafe-inline';`;
@@ -164,7 +159,10 @@ export function connectBanners(
 
 /** First paint — shown immediately so the panel is never blank while relays dial. */
 export function renderConnecting(): string {
-  return page('Connect to Nostr', `      <p style="text-align:center;">Connecting to Nostr relays…</p>`);
+  return page(
+    'Connect to Nostr',
+    `      <p style="text-align:center;">Connecting to Nostr relays…</p>`
+  );
 }
 
 /** Terminal state: not one configured relay answered. */
@@ -173,7 +171,9 @@ export function renderRelayFailure(relays: string[]): string {
     'Connect to Nostr',
     `      <div class="error">Could not reach any configured Nostr relay:<br>${relays
       .map(escapeHtml)
-      .join('<br>')}<br><br>Check your network, or adjust the <b>sattest.nostrRelays</b> setting.</div>`
+      .join(
+        '<br>'
+      )}<br><br>Check your network, or adjust the <b>sattest.nostrRelays</b> setting.</div>`
   );
 }
 
@@ -205,7 +205,7 @@ export function renderConnectQr(opts: {
   nonce: string;
   banners: ConnectBanners;
 }): string {
-  const { connectionUri, qrSvg, nonce, banners } = opts;
+  const { qrSvg, nonce, banners } = opts;
   return page(
     'Connect to Nostr',
     `      ${banners.noticeBannerHtml}
@@ -224,11 +224,12 @@ export function renderConnectQr(opts: {
 
       <p id="status" class="status">Waiting for approval in your signer app...</p>
       <script nonce="${nonce}">
-        // Pass the URI as a JSON-encoded string literal (not HTML-escaped
-        // interpolation) so it can't break out of the JS string context.
-        const uri = ${JSON.stringify(connectionUri)};
+        // The extension does the copy (alerts are blocked in webviews, and
+        // the clipboard API isn't reliably available), so the URI never
+        // needs to be embedded in this script.
+        const vscodeApi = acquireVsCodeApi();
         document.getElementById('copyUriBtn').addEventListener('click', function() {
-          navigator.clipboard.writeText(uri).then(function() { alert('URI copied!'); });
+          vscodeApi.postMessage({ command: 'copyUri' });
         });
       </script>`,
     nonce,

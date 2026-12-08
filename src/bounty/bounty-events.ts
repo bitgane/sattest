@@ -20,6 +20,7 @@ import {
   coordinate,
   parseCoordinate,
 } from '../api/nostr-protocol.js';
+import { parsePayoutAddress } from '../lightning/lnurl-pay.js';
 import {
   BountyInfo,
   BountyPayout,
@@ -284,7 +285,7 @@ export function buildClaimEvent(params: BuildClaimParams): EventTemplate {
     throw new Error('Invalid bounty coordinate');
   }
   const ephemeralSecret = params.ephemeralSecret ?? generateSecretKey();
-  const payload: ClaimContent = { v: PROTOCOL_VERSION, lnurl: params.lnurl.trim() };
+  const payload: ClaimContent = { v: PROTOCOL_VERSION, lnurl: parsePayoutAddress(params.lnurl) };
   const tags: string[][] = [
     [TAG.identifier, params.bountyCoordinate],
     [TAG.address, params.bountyCoordinate],
@@ -326,7 +327,12 @@ export function mineClaimPow(
   for (let nonce = 0; ; nonce++) {
     nonceTag[1] = String(nonce);
     if (getPow(getEventHash(unsigned)) >= difficulty) {
-      return { kind: template.kind, created_at: template.created_at, tags, content: template.content };
+      return {
+        kind: template.kind,
+        created_at: template.created_at,
+        tags,
+        content: template.content,
+      };
     }
   }
 }
@@ -389,7 +395,9 @@ export async function decryptClaimLnurl(
   if (typeof parsed.lnurl !== 'string' || parsed.lnurl.trim().length === 0) {
     throw new Error('Claim carries no payout address');
   }
-  return parsed.lnurl.trim();
+  // The claimant chose this; it's shown to the creator and then paid. Refuse
+  // anything that isn't plainly a Lightning address or LNURL.
+  return parsePayoutAddress(parsed.lnurl);
 }
 
 /** NIP-01 ordering for versions of one addressable event: newest wins, then lowest id. */
@@ -434,15 +442,10 @@ function claimStatusFor(bounty: ParsedBounty, claim: ParsedClaim): ClaimStatus {
  */
 export function toBountyInfo(bounty: ParsedBounty, claims: ParsedClaim[]): BountyInfo {
   const closedAt =
-    bounty.status === 'paid' || bounty.status === 'cancelled'
-      ? bounty.event.created_at
-      : Infinity;
+    bounty.status === 'paid' || bounty.status === 'cancelled' ? bounty.event.created_at : Infinity;
   const relevant = claims
     .filter((c) => c.bountyCoordinate === bounty.coordinate && c.status === 'pending')
-    .filter(
-      (c) =>
-        c.event.created_at <= closedAt || c.claimant === bounty.payout?.claimantPubkey
-    )
+    .filter((c) => c.event.created_at <= closedAt || c.claimant === bounty.payout?.claimantPubkey)
     .sort((x, y) => y.event.created_at - x.event.created_at);
 
   return {

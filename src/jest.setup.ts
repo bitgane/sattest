@@ -152,6 +152,13 @@ jest.mock('vscode', () => {
       createTestController: jest.fn().mockReturnValue(mockTestController),
     },
     window: {
+      createOutputChannel: jest.fn().mockImplementation(() => ({
+        debug: jest.fn(),
+        info: jest.fn(),
+        warn: jest.fn(),
+        error: jest.fn(),
+        dispose: jest.fn(),
+      })),
       showInformationMessage: jest.fn().mockResolvedValue(undefined),
       showInputBox: jest.fn().mockResolvedValue(undefined),
       showQuickPick: jest.fn().mockResolvedValue(undefined),
@@ -163,9 +170,14 @@ jest.mock('vscode', () => {
       // Runs the task immediately with a stub progress reporter and returns its
       // result — enough for tests to observe that a progress notice was shown
       // and to drive its lifetime via the task's own promise.
-      withProgress: jest.fn().mockImplementation((_options: any, task: any) =>
-        task({ report: jest.fn() }, { isCancellationRequested: false, onCancellationRequested: jest.fn() })
-      ),
+      withProgress: jest
+        .fn()
+        .mockImplementation((_options: any, task: any) =>
+          task(
+            { report: jest.fn() },
+            { isCancellationRequested: false, onCancellationRequested: jest.fn() }
+          )
+        ),
       createWebviewPanel: jest.fn().mockImplementation((viewType, title, viewColumn, options) => {
         // As in VS Code, disposing a panel runs its onDidDispose listeners,
         // once — so work tied to a panel's lifetime (the invoice poller's

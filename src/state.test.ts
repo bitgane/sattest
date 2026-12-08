@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
+import { beginSession, endSession } from './session.js';
 import {
-  initializeSecrets,
   getNostrClientSecret,
   setNostrClientSecret,
   getNostrUserPubkey,
@@ -53,14 +53,18 @@ describe('state', () => {
 
   beforeEach(() => {
     mockContext = createMockContext();
-    initializeSecrets(mockContext);
+    beginSession(mockContext);
   });
 
-  describe('initializeSecrets', () => {
-    it('throws if context not initialized', () => {
-      // Re-import to get fresh module state would be ideal, but we can test
-      // indirectly that initializeSecrets sets the context
-      expect(mockContext).toBeDefined();
+  describe('session', () => {
+    it("reads secrets from the current session's context", async () => {
+      await setNostrUserPubkey('pk');
+      expect(mockContext.secrets.store).toHaveBeenCalledWith('nostr_user_pubkey', 'pk');
+    });
+
+    it('refuses secret access outside an activation', async () => {
+      endSession();
+      await expect(getNostrUserPubkey()).rejects.toThrow('not activated');
     });
   });
 

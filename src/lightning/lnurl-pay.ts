@@ -1,5 +1,12 @@
-import { assertPublicHttpUrl, FetchGuardOptions, readJsonCapped, readTextCapped } from './ssrf.js';
+import {
+  assertPublicHttpUrl,
+  fetchPublicHttps,
+  FetchGuardOptions,
+  readJsonCapped,
+  readTextCapped,
+} from './ssrf.js';
 import { decodeInvoice } from './bolt11.js';
+import { log } from '../util/log.js';
 
 /**
  * The LNURL-pay protocol (LUD-06 / LUD-16), run from the bounty creator's own
@@ -30,8 +37,11 @@ export interface LnurlOptions extends FetchGuardOptions {
   fetchImpl?: LnurlFetch;
 }
 
-const defaultFetch: LnurlFetch = (url, init) =>
-  fetch(url, init) as unknown as ReturnType<LnurlFetch>;
+/** Public https only, with the address re-checked at connection time. */
+const publicFetch: LnurlFetch = (url, init) => fetchPublicHttps(url, init);
+
+/** Plain fetch, for tests that run a local LNURL server (allowPrivateNetwork). */
+const localFetch: LnurlFetch = (url, init) => fetch(url, init) as unknown as ReturnType<LnurlFetch>;
 
 /** Shape of the LUD-06 `payRequest` document, as much of it as we rely on. */
 export interface LnurlPayRequest {
@@ -110,17 +120,57 @@ export function bech32Decode(input: string): { prefix: string; bytes: Uint8Array
   return { prefix, bytes: Uint8Array.from(out) };
 }
 
+/** Longest payout address accepted (a bech32 LNURL of a long URL fits easily). */
+export const MAX_PAYOUT_ADDRESS_LENGTH = 2_000;
+
+const LN_ADDRESS_RE =
+  /^[a-z0-9._%+-]{1,64}@(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$/;
+
+/**
+ * Validate and normalise a payout address: a Lightning address
+ * (`alice@domain.tld`, plain ASCII), a bech32 `lnurl1…`, or an https URL.
+ *
+ * The address is chosen by the claimant and shown to the creator before they
+ * pay, so it must be exactly what will be paid — no look-alike Unicode, no
+ * invisible characters, no markup. Throws a fixed message (never echoing the
+ * input) when it isn't acceptable.
+ */
+export function parsePayoutAddress(input: string): string {
+  const value = (typeof input === 'string' ? input : '').trim().replace(/^lightning:/i, '');
+  if (!value || value.length > MAX_PAYOUT_ADDRESS_LENGTH || /[^\x21-\x7e]/.test(value)) {
+    throw new Error('The payout address is not a valid Lightning address or LNURL.');
+  }
+  const lower = value.toLowerCase();
+  if (LN_ADDRESS_RE.test(lower)) {
+    return lower;
+  }
+  if (/^lnurl1[02-9ac-hj-np-z]+$/.test(lower)) {
+    return lower;
+  }
+  if (/^https:\/\//i.test(value)) {
+    try {
+      const url = new URL(value);
+      if (url.protocol === 'https:' && !url.username && !url.password && url.hostname) {
+        return value;
+      }
+    } catch {
+      /* fall through */
+    }
+  }
+  throw new Error('The payout address is not a valid Lightning address or LNURL.');
+}
+
 /**
  * Resolve an LN address ("alice@domain.tld"), bech32 LNURL or https URL to the
  * LNURL-pay endpoint.
  */
 export function resolveLnurlEndpoint(input: string): string {
-  const trimmed = input.trim();
+  const trimmed = parsePayoutAddress(input);
   if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(trimmed)) {
     const [name, domain] = trimmed.split('@');
     return `https://${domain.toLowerCase()}/.well-known/lnurlp/${encodeURIComponent(name)}`;
   }
-  if (/^https?:\/\//i.test(trimmed)) {
+  if (/^https:\/\//i.test(trimmed)) {
     return trimmed;
   }
   const lnurl = trimmed.replace(/^lightning:/i, '');
@@ -138,7 +188,7 @@ export function resolveLnurlEndpoint(input: string): string {
 
 async function getJson(url: string, opts: LnurlOptions): Promise<unknown> {
   await assertPublicHttpUrl(url, opts);
-  const doFetch = opts.fetchImpl ?? defaultFetch;
+  const doFetch = opts.fetchImpl ?? (opts.allowPrivateNetwork ? localFetch : publicFetch);
   const response = await doFetch(url, {
     method: 'GET',
     signal: AbortSignal.timeout(LNURL_HTTP_TIMEOUT_MS),
@@ -146,8 +196,10 @@ async function getJson(url: string, opts: LnurlOptions): Promise<unknown> {
     headers: { Accept: 'application/json' },
   });
   if (!response.ok) {
+    // The body is the claimant's server talking; log it, never show it.
     const detail = await readTextCapped(response, 200);
-    throw new Error(`LNURL request failed: ${response.status}${detail ? ` (${detail})` : ''}`);
+    log.warn(`[lnurl] HTTP ${response.status}:`, JSON.stringify(detail));
+    throw new Error(`the Lightning address server answered HTTP ${response.status}`);
   }
   return readJsonCapped(response);
 }
@@ -159,7 +211,8 @@ export async function fetchLnurlPayRequest(
 ): Promise<LnurlPayRequest> {
   const data = (await getJson(resolveLnurlEndpoint(lnurl), opts)) as LnurlPayRequest;
   if (data?.status === 'ERROR') {
-    throw new Error(`LNURL error: ${data.reason || 'unknown'}`);
+    log.warn('[lnurl] payRequest error:', JSON.stringify(String(data.reason ?? '').slice(0, 200)));
+    throw new Error('the Lightning address server reported an error');
   }
   if (data?.tag !== 'payRequest' || !data.callback) {
     throw new Error('LNURL did not return a payRequest');
@@ -217,7 +270,8 @@ export async function fetchInvoiceFromPayRequest(
     reason?: string;
   };
   if (data?.status === 'ERROR') {
-    throw new Error(`LNURL callback error: ${data.reason || 'unknown'}`);
+    log.warn('[lnurl] callback error:', JSON.stringify(String(data.reason ?? '').slice(0, 200)));
+    throw new Error('the Lightning address server refused to create an invoice');
   }
   if (!data?.pr || typeof data.pr !== 'string') {
     throw new Error('LNURL callback did not return a bolt11 invoice');

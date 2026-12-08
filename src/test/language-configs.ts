@@ -60,8 +60,10 @@ export const LANGUAGE_CONFIGS: LanguageTestConfig[] = [
     patterns: [
       {
         kind: 'line',
+        // Not preceded by a word character, `$` or `.`, so `emit('x')`,
+        // `git.commit('x')` and `split('/')` aren't mistaken for tests.
         regex:
-          /(?:it|test|describe)(?:\.(?:only|skip|concurrent|todo)|\.each\s*\([^)]*\))?\s*\(\s*['"`]([^'"`]+)['"`]/g,
+          /(?<![\w$.])(?:it|test|describe)(?:\.(?:only|skip|concurrent|todo)|\.each\s*\([^)]*\))?\s*\(\s*['"`]([^'"`]+)['"`]/g,
         nameGroup: 1,
       },
     ],
@@ -77,8 +79,10 @@ export const LANGUAGE_CONFIGS: LanguageTestConfig[] = [
       {
         kind: 'annotation',
         annotationRegex: /@(?:Test|ParameterizedTest|RepeatedTest)\b/,
-        methodRegex:
-          /(?:public\s+|protected\s+|private\s+)?(?:static\s+)?(?:void|[\w<>\[\],.?\s]+?)\s+(\w+)\s*\(/,
+        // Modifiers and the return type as whitespace-separated tokens, then
+        // the method name. Token characters exclude whitespace, so a line can
+        // only be split one way and matching stays linear in its length.
+        methodRegex: /^\s*(?:[\w<>\[\],.?@]+\s+)+(\w+)\s*\(/,
         nameGroup: 1,
         lookahead: 10,
       },
@@ -147,8 +151,8 @@ export const LANGUAGE_CONFIGS: LanguageTestConfig[] = [
       {
         kind: 'annotation',
         annotationRegex: /\[(?:Fact|Theory|Test|TestCase|TestMethod)\b/,
-        methodRegex:
-          /(?:public|private|protected|internal)?\s*(?:async\s+)?(?:Task\s+|void\s+|[\w<>\[\],.?\s]+?\s+)(\w+)\s*\(/,
+        // Same shape as Java: whitespace-separated modifier/type tokens, then the name.
+        methodRegex: /^\s*(?:[\w<>\[\],.?]+\s+)+(\w+)\s*\(/,
         nameGroup: 1,
         lookahead: 5,
       },
@@ -319,6 +323,13 @@ export interface TestMatch {
  * Find all test declarations in `content` based on the file extension.
  * Returns an empty array if the extension is unrecognised or no tests match.
  */
+/**
+ * Lines longer than this are skipped: no test declaration is that long, and
+ * minified or generated code would otherwise make the method regexes backtrack
+ * for seconds.
+ */
+const MAX_LINE_LENGTH = 1_000;
+
 export function findTestsInContent(content: string, filePath: string): TestMatch[] {
   const ext = filePath.split('.').pop() || '';
   const config = getConfigForExtension(ext);
@@ -326,7 +337,7 @@ export function findTestsInContent(content: string, filePath: string): TestMatch
     return [];
   }
 
-  const lines = content.split('\n');
+  const lines = content.split('\n').map((l) => (l.length > MAX_LINE_LENGTH ? '' : l));
   const matches: TestMatch[] = [];
 
   for (const pattern of config.patterns) {

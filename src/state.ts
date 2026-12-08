@@ -1,19 +1,11 @@
 import * as vscode from 'vscode';
+import { isSafeRelayUrl } from './nostr/relay-url.js';
+import { requireSession } from './session.js';
 
-// Internal reference – will be set in activate()
-let extensionContextRef: vscode.ExtensionContext | undefined;
-
-// Called once in activate()
-export function initializeSecrets(context: vscode.ExtensionContext) {
-  extensionContextRef = context;
-}
-
-// Helper to get context safely
+// Secrets and global state belong to the extension context of the current
+// session (see session.ts), begun in activate().
 function getContext(): vscode.ExtensionContext {
-  if (!extensionContextRef) {
-    throw new Error('Extension context not initialized – call initializeSecrets first');
-  }
-  return extensionContextRef;
+  return requireSession().context;
 }
 const NOSTR_CLIENT_SECRET_KEY = 'nostr_client_secret_hex';
 const NOSTR_USER_PUBKEY = 'nostr_user_pubkey';
@@ -67,27 +59,6 @@ export async function setNostrBunkerPointer(value: string): Promise<void> {
   await getContext().secrets.store(NOSTR_BUNKER_POINTER, value);
 }
 
-/** True for a relay URL we'll connect to: wss anywhere, ws only on localhost. */
-function isSafeRelayUrl(value: unknown): value is string {
-  if (typeof value !== 'string') {
-    return false;
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(value);
-  } catch {
-    return false;
-  }
-  if (parsed.protocol === 'wss:') {
-    return true;
-  }
-  if (parsed.protocol === 'ws:') {
-    const host = parsed.hostname;
-    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
-  }
-  return false;
-}
-
 // Nostr relays.
 //
 // Security: `nostrRelays` is declared `machine`-scoped in package.json, and we
@@ -123,9 +94,7 @@ export const DEFAULT_BOUNTY_RELAYS = [
 ];
 
 export const getBountyRelays = (): string[] => {
-  const inspected = vscode.workspace
-    .getConfiguration('sattest')
-    .inspect<string[]>('bountyRelays');
+  const inspected = vscode.workspace.getConfiguration('sattest').inspect<string[]>('bountyRelays');
   const candidate = inspected?.globalValue ?? inspected?.defaultValue;
   const relays = Array.isArray(candidate) ? candidate.filter(isSafeRelayUrl) : [];
   return relays.length > 0 ? relays : DEFAULT_BOUNTY_RELAYS;
@@ -178,9 +147,4 @@ export function getNwcMeta(): NwcMeta | undefined {
 
 export async function setNwcMeta(value: NwcMeta | undefined): Promise<void> {
   await getContext().globalState.update(NWC_META_KEY, value);
-}
-
-/** The extension's globalState — the payout journal and relay outbox live here. */
-export function getGlobalState(): vscode.Memento {
-  return getContext().globalState;
 }

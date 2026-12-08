@@ -7,9 +7,11 @@ import {
   normalizedTestPath,
   normalizedTestId,
   parseRepoSlug,
-  getLocalTestIds,
+  isInsideFolder,
 } from './test-item.util.js';
-import { myTestController } from './test-controller.js';
+import { getTestController } from './test-controller.js';
+
+const myTestController = () => getTestController();
 
 jest.mock('child_process', () => ({
   execFile: jest.fn(),
@@ -18,27 +20,26 @@ jest.mock('child_process', () => ({
 // We need to mock the test-controller module before importing test-item.util
 jest.mock('./test-controller', () => {
   const items = new Map();
-  return {
-    myTestController: {
-      items: {
-        _items: items,
-        forEach: jest.fn().mockImplementation((cb: any) => {
-          items.forEach((value: any, key: any) => cb(value, key));
-        }),
-        add: jest.fn().mockImplementation((item: any) => {
-          items.set(item.id, item);
-        }),
-        replace: jest.fn().mockImplementation((newItems: any[]) => {
-          items.clear();
-          newItems.forEach((item: any) => items.set(item.id, item));
-        }),
-        get size() {
-          return items.size;
-        },
+  const controller = {
+    items: {
+      _items: items,
+      forEach: jest.fn().mockImplementation((cb: any) => {
+        items.forEach((value: any, key: any) => cb(value, key));
+      }),
+      add: jest.fn().mockImplementation((item: any) => {
+        items.set(item.id, item);
+      }),
+      replace: jest.fn().mockImplementation((newItems: any[]) => {
+        items.clear();
+        newItems.forEach((item: any) => items.set(item.id, item));
+      }),
+      get size() {
+        return items.size;
       },
-      createTestItem: jest.fn(),
     },
+    createTestItem: jest.fn(),
   };
+  return { getTestController: () => controller };
 });
 
 describe('workspaceRoot', () => {
@@ -127,6 +128,20 @@ describe('normalizedTestPath', () => {
   });
 });
 
+describe('isInsideFolder', () => {
+  it.each([
+    ['/work/app', '/work/app', true],
+    ['/work/app/src/a.test.ts', '/work/app', true],
+    ['/work/app/src/a.test.ts', '/work/app/', true],
+    ['C:\\work\\app\\a.test.ts', 'C:\\work\\app', true],
+    ['/work/app2/a.test.ts', '/work/app', false],
+    ['/elsewhere/a.test.ts', '/work/app', false],
+    ['/work/app/a.test.ts', '', false],
+  ])('%s inside %s → %s', (path, root, expected) => {
+    expect(isInsideFolder(path, root)).toBe(expected);
+  });
+});
+
 describe('normalizedTestId', () => {
   it('returns test.id when it does not start with workspace root', () => {
     const test = {
@@ -134,6 +149,15 @@ describe('normalizedTestId', () => {
       uri: { fsPath: '/mock/workspace/src/foo.test.ts' },
     } as any;
     expect(normalizedTestId(test)).toBe('some-other-id');
+  });
+
+  it('leaves a sibling folder that shares the root prefix alone', () => {
+    const test = {
+      id: '/mock/workspace2/src/foo.test.ts#myTest',
+      uri: { fsPath: '/mock/workspace2/src/foo.test.ts' },
+    } as unknown as vscode.TestItem;
+    // Not rewritten to "2/src/…": it isn't in the workspace, and add-bounty refuses it.
+    expect(normalizedTestId(test)).toBe('/mock/workspace2/src/foo.test.ts#myTest');
   });
 
   it('normalizes test id to relative path with hash', () => {
@@ -158,7 +182,7 @@ describe('normalizedTestId', () => {
 describe('findTestItemById', () => {
   beforeEach(() => {
     // Clear the controller items
-    (myTestController.items as any)._items.clear();
+    (myTestController().items as any)._items.clear();
   });
 
   it('returns a wrapper for a matching test item', () => {
@@ -182,23 +206,19 @@ describe('findTestItemById', () => {
     };
 
     // Override forEach for controller items to return our mock
-    (myTestController.items.forEach as jest.Mock).mockImplementation((cb: any) => {
+    (myTestController().items.forEach as jest.Mock).mockImplementation((cb: any) => {
       cb(mockFileItem, mockFileItem.id);
     });
 
     const result = findTestItemById('file.test.ts#myTest');
     expect(result).toBeDefined();
-    expect(result.id).toBe('file.test.ts#myTest');
-    expect(result.label).toBe('myTest');
+    expect(result!.id).toBe('file.test.ts#myTest');
+    expect(result!.label).toBe('myTest');
   });
 
-  it('returns dummy wrapper when no item found', () => {
-    (myTestController.items.forEach as jest.Mock).mockImplementation(() => {});
-
-    const result = findTestItemById('nonexistent-test');
-    expect(result).toBeDefined();
-    expect(result.id).toBe('nonexistent-test');
-    expect(result.label).toBe('Unknown Test');
+  it('returns undefined when no item is found', () => {
+    (myTestController().items.forEach as jest.Mock).mockImplementation(() => {});
+    expect(findTestItemById('nonexistent-test')).toBeUndefined();
   });
 });
 
@@ -230,6 +250,17 @@ describe('parseRepoSlug', () => {
   it('returns empty string for unrecognized format', () => {
     expect(parseRepoSlug('not-a-url')).toBe('');
   });
+
+  it.each([
+    'https://user:TOKEN123@git.internal.example/repo.git',
+    'https://oauth2:glpat-SECRET@gitlab.example.com/repo',
+  ])('never returns credentials or a host (%s)', (url) => {
+    expect(parseRepoSlug(url)).toBe('');
+  });
+
+  it('takes the slug from the path when credentials are present', () => {
+    expect(parseRepoSlug('https://user:TOKEN123@github.com/owner/repo.git')).toBe('owner/repo');
+  });
 });
 
 describe('getRepoSlug', () => {
@@ -239,8 +270,9 @@ describe('getRepoSlug', () => {
 
   /** Make the mocked `git remote get-url origin` print `stdout`, or fail with `error`. */
   function gitAnswers(result: { stdout?: string; error?: Error }) {
-    execFile.mockImplementation((_cmd: string, _args: string[], _opts: object, callback: Function) =>
-      callback(result.error ?? null, result.stdout ?? '', '')
+    execFile.mockImplementation(
+      (_cmd: string, _args: string[], _opts: object, callback: Function) =>
+        callback(result.error ?? null, result.stdout ?? '', '')
     );
   }
 
@@ -248,7 +280,14 @@ describe('getRepoSlug', () => {
     jest.resetModules();
     jest.doMock('child_process', () => ({ execFile: jest.fn() }));
     jest.doMock('./test-controller', () => ({
-      myTestController: { items: { forEach: jest.fn(), get size() { return 0; } } },
+      getTestController: () => ({
+        items: {
+          forEach: jest.fn(),
+          get size() {
+            return 0;
+          },
+        },
+      }),
     }));
     getRepoSlug = require('./test-item.util.js').getRepoSlug;
     execFile = require('child_process').execFile;
@@ -304,46 +343,14 @@ describe('getRepoSlug', () => {
   });
 
   it('returns undefined when there is no workspace root', async () => {
-    const originalFolders = (require('vscode') as typeof import('vscode')).workspace.workspaceFolders;
-    ((require('vscode') as any).workspace).workspaceFolders = undefined;
+    const originalFolders = (require('vscode') as typeof import('vscode')).workspace
+      .workspaceFolders;
+    (require('vscode') as any).workspace.workspaceFolders = undefined;
     try {
       await expect(getRepoSlug()).resolves.toBeUndefined();
       expect(execFile).not.toHaveBeenCalled();
     } finally {
-      ((require('vscode') as any).workspace).workspaceFolders = originalFolders;
+      (require('vscode') as any).workspace.workspaceFolders = originalFolders;
     }
-  });
-});
-
-describe('getLocalTestIds', () => {
-  beforeEach(() => {
-    (myTestController.items as any)._items.clear();
-  });
-
-  it('returns empty array when no test items exist', () => {
-    (myTestController.items.forEach as jest.Mock).mockImplementation(() => {});
-    expect(getLocalTestIds()).toEqual([]);
-  });
-
-  it('collects test IDs and strips workspace root', () => {
-    const mockChild1 = { id: '/mock/workspace/src/foo.test.ts#test1' };
-    const mockChild2 = { id: '/mock/workspace/src/foo.test.ts#test2' };
-
-    const mockFileItem = {
-      id: '/mock/workspace/src/foo.test.ts',
-      children: {
-        forEach: jest.fn().mockImplementation((cb: any) => {
-          cb(mockChild1);
-          cb(mockChild2);
-        }),
-      },
-    };
-
-    (myTestController.items.forEach as jest.Mock).mockImplementation((cb: any) => {
-      cb(mockFileItem, mockFileItem.id);
-    });
-
-    const ids = getLocalTestIds();
-    expect(ids).toEqual(['/src/foo.test.ts#test1', '/src/foo.test.ts#test2']);
   });
 });
