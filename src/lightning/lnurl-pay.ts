@@ -6,6 +6,7 @@ import {
   readTextCapped,
 } from './ssrf.js';
 import { decodeInvoice } from './bolt11.js';
+import { log } from '../util/log.js';
 
 /**
  * The LNURL-pay protocol (LUD-06 / LUD-16), run from the bounty creator's own
@@ -197,7 +198,7 @@ async function getJson(url: string, opts: LnurlOptions): Promise<unknown> {
   if (!response.ok) {
     // The body is the claimant's server talking; log it, never show it.
     const detail = await readTextCapped(response, 200);
-    console.warn(`[lnurl] HTTP ${response.status}:`, JSON.stringify(detail));
+    log.warn(`[lnurl] HTTP ${response.status}:`, JSON.stringify(detail));
     throw new Error(`the Lightning address server answered HTTP ${response.status}`);
   }
   return readJsonCapped(response);
@@ -210,10 +211,7 @@ export async function fetchLnurlPayRequest(
 ): Promise<LnurlPayRequest> {
   const data = (await getJson(resolveLnurlEndpoint(lnurl), opts)) as LnurlPayRequest;
   if (data?.status === 'ERROR') {
-    console.warn(
-      '[lnurl] payRequest error:',
-      JSON.stringify(String(data.reason ?? '').slice(0, 200))
-    );
+    log.warn('[lnurl] payRequest error:', JSON.stringify(String(data.reason ?? '').slice(0, 200)));
     throw new Error('the Lightning address server reported an error');
   }
   if (data?.tag !== 'payRequest' || !data.callback) {
@@ -272,10 +270,7 @@ export async function fetchInvoiceFromPayRequest(
     reason?: string;
   };
   if (data?.status === 'ERROR') {
-    console.warn(
-      '[lnurl] callback error:',
-      JSON.stringify(String(data.reason ?? '').slice(0, 200))
-    );
+    log.warn('[lnurl] callback error:', JSON.stringify(String(data.reason ?? '').slice(0, 200)));
     throw new Error('the Lightning address server refused to create an invoice');
   }
   if (!data?.pr || typeof data.pr !== 'string') {

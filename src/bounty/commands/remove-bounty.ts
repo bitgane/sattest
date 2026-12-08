@@ -9,6 +9,7 @@ import {
 import { aggregateClaimStatus } from '../bounty-code-lens.js';
 import { getNostrUserPubkey } from '../../state.js';
 import { deactivateBounty } from '../bounty-store.js';
+import { log } from '../../util/log.js';
 
 export const removeBountyCommand = (
   bounties: Map<string, BountyInfo>,
@@ -104,7 +105,7 @@ export const removeBountyCommand = (
 
       showInfo(`Bounty removed from "${test.label}" (${bounty.amountSats} sats)`);
     } catch (error) {
-      console.error('[removeBountyCommand] Error deactivating bounty:', error);
+      log.error('[removeBountyCommand] Error deactivating bounty:', error);
       showError(
         `Failed to deactivate bounty: ${error instanceof Error ? error.message : 'Unknown error'}`
       );

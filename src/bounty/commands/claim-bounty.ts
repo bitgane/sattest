@@ -7,6 +7,7 @@ import { tagLatestCommitForClaim } from './claim-trailer-prompt.js';
 import { getNostrUserPubkey, getTrustedCreators } from '../../state.js';
 import { SignerCancelledError } from '../../api/signer-errors.js';
 import { announcementsEnabled, shortNpub, toPubkeySet } from '../../api/nostr-protocol.js';
+import { log } from '../../util/log.js';
 
 export const claimBountyCommand = (
   bounties: Map<string, BountyInfo>,
@@ -150,7 +151,7 @@ export const claimBountyCommand = (
       if (error instanceof SignerCancelledError) {
         return;
       }
-      console.error('[claimBounty] Error claiming bounty:', error);
+      log.error('[claimBounty] Error claiming bounty:', error);
       showError(
         `Failed to claim bounty: ${error instanceof Error ? error.message : 'Unknown error'}`
       );

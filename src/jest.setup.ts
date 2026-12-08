@@ -152,6 +152,13 @@ jest.mock('vscode', () => {
       createTestController: jest.fn().mockReturnValue(mockTestController),
     },
     window: {
+      createOutputChannel: jest.fn().mockImplementation(() => ({
+        debug: jest.fn(),
+        info: jest.fn(),
+        warn: jest.fn(),
+        error: jest.fn(),
+        dispose: jest.fn(),
+      })),
       showInformationMessage: jest.fn().mockResolvedValue(undefined),
       showInputBox: jest.fn().mockResolvedValue(undefined),
       showQuickPick: jest.fn().mockResolvedValue(undefined),

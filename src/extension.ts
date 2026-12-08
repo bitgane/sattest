@@ -22,6 +22,7 @@ import { SUPPORTED_LANGUAGE_IDS } from './test/language-configs.js';
 import { getRepoIdentity } from './git/repo-identity.js';
 import { toPubkeySet } from './api/nostr-protocol.js';
 import { showInfo } from './util/notify.js';
+import { channelSink, log, setLogSink } from './util/log.js';
 
 /** Coalesce a burst of relay events into one reload. */
 const LIVE_RELOAD_DEBOUNCE_MS = 1_000;
@@ -69,6 +70,16 @@ export async function activate(context: vscode.ExtensionContext) {
   const session = beginSession(context);
   context.subscriptions.push({ dispose: endSession });
 
+  // Diagnostics go to Output → Sattest. Owned first, so disposed last.
+  const logChannel = vscode.window.createOutputChannel('Sattest', { log: true });
+  setLogSink(channelSink(logChannel));
+  session.own({
+    dispose: () => {
+      setLogSink(undefined);
+      logChannel.dispose();
+    },
+  });
+
   const bounties = new Map<string, BountyInfo>();
   const onBountiesChangedEmitter = new vscode.EventEmitter<void>();
   // Dispose the shared bounty-change emitter when the extension unloads.
@@ -99,7 +110,7 @@ export async function activate(context: vscode.ExtensionContext) {
   // Self-heal a handle that an older build persisted as a hex pubkey fallback.
   // Fire-and-forget: a best-effort relay read that must never delay activation.
   void refreshNostrHandleIfStale().catch((err) =>
-    console.debug('[Extension] Handle refresh skipped:', err)
+    log.debug('[Extension] Handle refresh skipped:', err)
   );
 
   // Register commands
@@ -179,7 +190,7 @@ export async function activate(context: vscode.ExtensionContext) {
       attachTestItems(ranked, bounties);
       onBountiesChangedEmitter.fire();
     } catch (err) {
-      console.error('[Extension] Failed to load bounties from relays:', err);
+      log.error('[Extension] Failed to load bounties from relays:', err);
     }
   };
   let reloadTimer: ReturnType<typeof setTimeout> | undefined;
@@ -208,7 +219,7 @@ export async function activate(context: vscode.ExtensionContext) {
           liveSub = sub;
         }
       })
-      .catch((err) => console.warn('[Extension] Live updates unavailable:', err));
+      .catch((err) => log.warn('[Extension] Live updates unavailable:', err));
 
     // Test items arrive after activation; reload once they exist so the lenses
     // can attach to them.

@@ -41,6 +41,13 @@ export default [{
     rules: {
         "@typescript-eslint/no-floating-promises": "error",
         "@typescript-eslint/no-misused-promises": "error",
+        // Diagnostics go through src/util/log.ts, to the Sattest output channel.
+        "no-console": "error",
+    },
+}, {
+    files: ["src/util/log.ts"],
+    rules: {
+        "no-console": "off",
     },
 }, {
     files: ["**/*.test.ts", "src/jest.setup.ts", "src/__mocks__/**"],

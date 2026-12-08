@@ -3,6 +3,7 @@ import { execFile } from 'child_process';
 import { getTestController } from './test-controller.js';
 import { onSessionEnd } from '../session.js';
 import { CustomTestItem, TestItemWrapper } from './test-item-wrapper.js';
+import { log } from '../util/log.js';
 
 let repoSlugLookup: Promise<string | undefined> | undefined;
 onSessionEnd(() => {
@@ -167,16 +168,14 @@ export function isInsideFolder(fsPath: string, root: string): boolean {
 
 export const workspaceRoot = () => {
   if (!vscode.workspace) {
-    console.warn(
-      '[workspaceRoot] No vscode.workspace – returning empty string (likely in test env)'
-    );
+    log.warn('[workspaceRoot] No vscode.workspace – returning empty string (likely in test env)');
     return '';
   }
 
   const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
 
   if (!root) {
-    console.error('[Extension] No workspace folder open');
+    log.error('[Extension] No workspace folder open');
     return '';
   }
 
@@ -235,7 +234,7 @@ export const normalizedTestId = (test: vscode.TestItem) => {
   // Compute relative path from workspace root
   let normTestPath = normalizedTestPath(test);
   if (!rootPath || !test.uri?.fsPath) {
-    console.warn('[addBounty] No workspace root or file URI – using fallback testId:', test.id);
+    log.warn('[addBounty] No workspace root or file URI – using fallback testId:', test.id);
     testId = test.id || 'unknown-test';
   } else {
     // Append the # and test name part from test.id

@@ -9,6 +9,7 @@ import { randomUUID } from 'crypto';
 import { decodeInvoice, invoiceIsLive, maxRouteHintFeeMsat } from './bolt11.js';
 import type { NwcPaymentLookup } from './nwc-client.js';
 import { NwcPayoutError, NwcWalletError, describeWalletRefusal } from './nwc-client.js';
+import { log } from '../util/log.js';
 
 /**
  * The payout state machine, run on the bounty creator's machine.
@@ -765,7 +766,7 @@ export async function sweepJournal(
       }
       await reconcile(deps, bounty, entry);
     } catch (err) {
-      console.warn('[payout] sweep skipped an entry:', err);
+      log.warn('[payout] sweep skipped an entry:', err);
     }
   }
 }

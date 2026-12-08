@@ -8,6 +8,7 @@ import {
   setNwcUri as storeNwcUri,
 } from '../state.js';
 import { NwcClient, parseNwcUri, summarizeNwcUri } from '../lightning/nwc-client.js';
+import { log } from '../util/log.js';
 
 /**
  * The creator's Lightning wallet connection (NIP-47 Nostr Wallet Connect).
@@ -69,7 +70,7 @@ export async function setNwcUri(
       return 'failed';
     }
   } catch (err) {
-    console.warn('[setNwcUri] wallet info lookup failed, saving anyway:', err);
+    log.warn('[setNwcUri] wallet info lookup failed, saving anyway:', err);
   } finally {
     client.close();
   }
@@ -94,7 +95,7 @@ export async function clearNwcUri(): Promise<boolean> {
     await setNwcMeta(undefined);
     return true;
   } catch (error) {
-    console.error('[clearNwcUri] Error:', error);
+    log.error('[clearNwcUri] Error:', error);
     showError(
       `Failed to disconnect wallet: ${error instanceof Error ? error.message : 'Unknown error'}. ` +
         'You can also revoke this connection directly in your wallet app (Alby Hub, Coinos, …).'
@@ -121,7 +122,7 @@ export async function getNwcStatus(): Promise<NwcStatus> {
       updatedAt: meta.connectedAt ?? null,
     };
   } catch (error) {
-    console.error('[getNwcStatus] Error:', error);
+    log.error('[getNwcStatus] Error:', error);
     return { configured: false };
   }
 }

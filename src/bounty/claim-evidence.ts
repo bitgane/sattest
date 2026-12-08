@@ -5,6 +5,7 @@ import {
   type ClaimEvidence,
   type ClaimEvidenceResult,
 } from '../git/claim-trailer.js';
+import { log } from '../util/log.js';
 
 /**
  * Rendering helpers for the "approve claim" dialog: they turn a
@@ -98,7 +99,7 @@ export async function showClaimDiff(
     await vscode.window.showTextDocument(doc, { preview: true, preserveFocus: false });
     return true;
   } catch (err) {
-    console.error('[showClaimDiff] failed:', err);
+    log.error('[showClaimDiff] failed:', err);
     showWarning(
       `Couldn't load the claimant's changes: ${err instanceof Error ? err.message : 'Unknown error'}`
     );

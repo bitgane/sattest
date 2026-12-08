@@ -19,6 +19,7 @@ import {
   MIN_BOUNTY_SATS,
 } from '../../api/nostr-protocol.js';
 import { describeRepoIdentityFailure, getRepoIdentity } from '../../git/repo-identity.js';
+import { log } from '../../util/log.js';
 
 export const addBountyCommand = (
   bounties: Map<string, BountyInfo>,
@@ -238,7 +239,7 @@ export const addBountyCommand = (
       if (error instanceof SignerCancelledError) {
         return;
       }
-      console.error('Error adding bounty:', error);
+      log.error('Error adding bounty:', error);
       showError(
         `Failed to create bounty: ${error instanceof Error ? error.message : 'Unknown error'}`
       );

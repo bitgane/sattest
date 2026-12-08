@@ -46,6 +46,7 @@ import { workspaceRoot } from '../test/test-item.util.js';
 import { decryptForUser, signUserEvent } from '../api/user-signer.js';
 import { SignerCancelledError } from '../api/signer-errors.js';
 import { currentSession, type Session } from '../session.js';
+import { log } from '../util/log.js';
 
 /**
  * Bounty storage on Nostr.
@@ -258,7 +259,7 @@ export class BountyStore {
       if (throwOnError) {
         throw error;
       }
-      console.error('[fetchBounties] Error loading bounties from relays:', error);
+      log.error('[fetchBounties] Error loading bounties from relays:', error);
       const now = Date.now();
       if (notifyOnError && now - this.lastFetchErrorToastAt > FETCH_ERROR_TOAST_COOLDOWN_MS) {
         this.lastFetchErrorToastAt = now;
@@ -455,7 +456,7 @@ export class BountyStore {
         this.deps.decrypt(sender, ct, "reading the claim's payout address")
       );
     } catch (err) {
-      console.warn('[readClaimPayoutAddress] could not decrypt:', err);
+      log.warn('[readClaimPayoutAddress] could not decrypt:', err);
       return undefined;
     }
   }
@@ -472,7 +473,7 @@ export class BountyStore {
         this.publishVersion(b, status, payout, true, interactive).catch((err) => {
           // Not signed, so not queued either. The journal still records the
           // outcome, and the next activation sweep publishes it again.
-          console.warn(`[payout] could not publish the ${status} status yet:`, err);
+          log.warn(`[payout] could not publish the ${status} status yet:`, err);
           return b;
         }),
       decryptLnurl: (claim) =>
@@ -618,7 +619,7 @@ export class BountyStore {
       await this.deps.relays.publish(event);
       return true;
     } catch (err) {
-      console.warn('[announce] skipped:', err);
+      log.warn('[announce] skipped:', err);
       return false;
     }
   }
@@ -656,7 +657,7 @@ export class BountyStore {
         }
       }
     } catch (err) {
-      console.warn('[housekeeping] skipped:', err);
+      log.warn('[housekeeping] skipped:', err);
     }
   }
 }

@@ -9,6 +9,7 @@ import {
   hasCommits,
   headHasClaimTrailer,
 } from '../../git/claim-trailer.js';
+import { log } from '../../util/log.js';
 
 /**
  * Tag the claimant's latest commit with their claim trailer — used when they
@@ -40,7 +41,7 @@ export async function tagLatestCommitForClaim(bountyId: string): Promise<void> {
     }
     await runAddClaimTrailer(bountyId, pubkey);
   } catch (err) {
-    console.error('[tagLatestCommitForClaim] skipped:', err);
+    log.error('[tagLatestCommitForClaim] skipped:', err);
   }
 }
 

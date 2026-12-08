@@ -4,6 +4,7 @@ import { SimplePool } from 'nostr-tools/pool';
 import { KeyedCollection, type KeyValueStore } from '../lightning/payout.js';
 import { ConnectingPool, publishToRelays } from './publish.js';
 import { isPublicRelayUrl } from './relay-url.js';
+import { log } from '../util/log.js';
 
 /**
  * Talks to the bounty relays. Bounty state lives in signed events spread over
@@ -182,7 +183,7 @@ export class RelayClient {
             }
             events.push(event);
             if (events.length >= MAX_EVENTS_PER_RELAY) {
-              console.warn(
+              log.warn(
                 `[relays] ${url} sent ${MAX_EVENTS_PER_RELAY} events for one query; ignoring the rest`
               );
               finish();

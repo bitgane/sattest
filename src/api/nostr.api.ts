@@ -50,6 +50,7 @@ import {
 import type { BunkerPointer } from 'nostr-tools/nip46';
 import type { EventTemplate, VerifiedEvent } from 'nostr-tools';
 import { REQUESTED_SIGNER_PERMS } from './nostr-protocol.js';
+import { log } from '../util/log.js';
 
 /**
  * Per-relay connection timeout. A relay that can't complete its WebSocket
@@ -187,7 +188,7 @@ export async function connectNostr(
   const liveRelays = relays.filter((_, i) => relayResults[i].status === 'fulfilled');
   const failedRelays = relays.filter((_, i) => relayResults[i].status === 'rejected');
   if (failedRelays.length > 0) {
-    console.warn(
+    log.warn(
       `[connectNostr] Skipping unreachable relays: ${failedRelays.join(', ')} — continuing with ${liveRelays.length} relay(s)`
     );
   }
@@ -470,10 +471,10 @@ export async function resolveNostrInfoFromBunkerSigner(
     const msg = err instanceof Error ? err.message : String(err);
     if (panelClosed) {
       // The user closed the panel: a cancel, not a failure worth a toast.
-      console.debug('[Nostr Connect] Cancelled by closing the panel:', msg);
+      log.debug('[Nostr Connect] Cancelled by closing the panel:', msg);
       return undefined;
     }
-    console.error('[Nostr Connect] Failed:', msg);
+    log.error('[Nostr Connect] Failed:', msg);
 
     updateStatus(`Failed: ${msg}`, 'red');
     showError(`Nostr connection failed: ${msg}`);

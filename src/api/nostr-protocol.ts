@@ -1,4 +1,5 @@
 import * as nip19 from 'nostr-tools/nip19';
+import { log } from '../util/log.js';
 
 /**
  * Sattest's Nostr wire protocol — the single source of truth for event kinds,
@@ -143,7 +144,7 @@ export function sattestAccountPubkey(): string | undefined {
   const hex = normalizeAccountKey(SATTEST_ACCOUNT);
   if (!hex && SATTEST_ACCOUNT.trim() && !warnedBadAccount) {
     warnedBadAccount = true;
-    console.warn(
+    log.warn(
       '[sattest] SATTEST_ACCOUNT is not a valid npub or hex public key; announcements are off.'
     );
   }

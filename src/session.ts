@@ -1,5 +1,6 @@
 import type * as vscode from 'vscode';
 import type { BountyStore } from './bounty/bounty-store.js';
+import { log } from './util/log.js';
 
 /**
  * Everything Sattest holds for one activation, in one place.
@@ -38,7 +39,7 @@ export class Session {
       try {
         resource.dispose();
       } catch (err) {
-        console.warn('[sattest] Failed to dispose a session resource:', err);
+        log.warn('[sattest] Failed to dispose a session resource:', err);
       }
     }
   }
