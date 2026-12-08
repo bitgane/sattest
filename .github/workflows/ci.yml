@@ -45,3 +45,9 @@ jobs:
 
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=moderate
+
+      # Dev tooling (eslint, jest, vsce) runs on developer machines and in CI,
+      # so a high or critical advisory there fails the build too. Moderate is
+      # tolerated: the glob/minimatch advisories in test tooling have no fix yet.
+      - name: Audit all dependencies (high and above)
+        run: npm audit --audit-level=high
